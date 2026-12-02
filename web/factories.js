@@ -29,7 +29,10 @@
       control.value=selected;
       result.textContent=term?'검색 결과 '+matches.length+'개'+(selected?' · 현재 선택 유지':''):'';
     }});
-    return h('div',null,input,result);
+    const selected=h('small',{class:'selected-path'});
+    const update=()=>{selected.textContent=control.value?control.selectedOptions[0]?.textContent||'':'';};
+    control.addEventListener('change',update);update();
+    return h('div',null,input,result,selected);
   };
   PC.openFactoryConnection = async function (factory, equipment, suffix='') {
     const origin = location.hash;
@@ -52,7 +55,7 @@
     const bar = h('nav', { class: 'factory-bar', 'aria-label': '공장 작업 공간' });
     const scope = PC.factoryLink(factory ? '공장 전환' : '기업·공장 선택', '#/factories');
     bar.append(scope);
-    const links = factory ? [['studio', '자산 대장'],
+    const links = factory ? [['factories','공장 홈'],['studio', '자산 대장'],
       ['connections', '데이터 연결'], ['collection', '수집 현황']] :
       [['studio', '미지정 자산'], ['processes', '미지정 프로젝트']];
     const isDraft = route === 'studio' && new URLSearchParams(location.hash.split('?')[1]).has('asset');
@@ -63,9 +66,10 @@
     }
     main.append(bar);
     if(factory && new URLSearchParams(location.hash.split('?')[1]).has('fromBoard'))
-      main.append(PC.factoryLink('← 공정판으로 돌아가기', PC.factoryPath('#/studio?board=1',factory)));
+      main.append(PC.factoryLink('← '+(PC.boardStates.get(factory)?.rootName||'공장 전체')+' 공정판', PC.factoryPath('#/studio?board=1',factory)));
     if (factory) api('GET', '/api/assets/factories').then(({ factories }) => {
       const selected = factories.find(item => item.id === factory);
+      if(bar.isConnected && selected)sessionStorage.setItem('homeName',selected.name);
       if (bar.isConnected) scope.textContent = selected ? selected.company + ' / ' + selected.name + ' · 전환' : '공장 다시 선택';
     }).catch(() => {});
   };
@@ -94,7 +98,10 @@
               PC.factoryLink(workspace.assets.length ? '설비 등록' : '첫 설비 등록', PC.factoryPath('#/studio?action=add', factory), 'primary'),
               PC.factoryLink('기존 AASX 가져오기', PC.factoryPath('#/studio?action=import', factory)))),
             h('div', { class: 'factory-overview' },
-              overview('자산 대장', workspace.assets, assets, '등록된 설비가 없습니다.', item => PC.factoryPath('#/studio?equipment=' + encodeURIComponent(item.id), factory)),
+              overview('공장 구성', workspace.assets.filter(a=>!a.parent).map(a=>({...a,
+                reason:a.kind+' · 하위 설비 '+workspace.assets.filter(b=>b.parent===a.id).length+'개'})),
+                PC.factoryPath('#/studio?board=1',factory),'등록된 설비가 없습니다.',
+                item=>PC.factoryPath('#/studio?board=1&root='+encodeURIComponent(item.id),factory)),
               overview('확인이 필요한 연결', pending, connections, '확인이 필요한 연결 초안이 없습니다.', item => PC.assetLink(item.id, factory))));
         } else {
           const directory = await api('GET', '/api/assets/factories');
@@ -123,9 +130,9 @@
     function overview(title, items, href, empty, itemPath) {
       return h('section', null,
         h('div', { class: 'factory-head' }, h('h2', null, title + ' ' + items.length + '개'),
-          title==='자산 대장'?PC.factoryLink('공정판 보기',PC.factoryPath('#/studio?board=1',factory)):null, PC.factoryLink(title === '자산 대장' ? '자산 대장 열기' : '데이터 연결 열기', href)),
+          PC.factoryLink(title === '공장 구성' ? '전체 공정판' : '모든 연결', title==='공장 구성'?href+'&all=1':href)),
         items.length ? h('ul', { class: 'factory-list' },
-          items.slice(0, 6).map(item => h('li', null, PC.factoryLink(item.name, itemPath(item))))) : h('p', { class: 'studio-hint' }, empty));
+          items.slice(0, 6).map(item => h('li', null, h('a',{class:'overview-row',href:itemPath(item)},h('strong',null,item.name),h('small',null,item.reason||(!item.tags?'측정값 없음':!item.source_equipment_id?'읽을 장치 미지정':item.can_apply?'설정 적용 확인':'주소·설정 확인')))))) : h('p', { class: 'studio-hint' }, empty));
     }
     function create(directory) {
       const company = h('input', { required: true, maxlength: 200, list: 'company-names' });

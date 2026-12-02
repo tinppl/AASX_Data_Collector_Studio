@@ -196,7 +196,7 @@
           const hasMapping = project.connection.host || project.tags.some(tag => tag.address);
           if (hasMapping && !await confirmBox('읽을 장치를 바꾸면 기존 IP·읽기 주소와 자료형을 다시 확인해야 합니다. 값 이름과 단위는 유지합니다.',
             { title: '읽을 장치 바꾸기', ok: '장치 바꾸기' })) {
-            control.value = sourceId; return;
+            control.value = sourceId; render(); return;
           }
           if (!active) return;
           sourceId = selection;

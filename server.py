@@ -505,7 +505,7 @@ def api(method, path, query, body):
                 workspace = asset_workspace.request(DATA, "GET", None, factory_id=factory_id)
                 factory = workspace["factory"]
                 project_paths = {"/api/platform/process", "/api/platform/assets"}
-                draft_paths = {"/api/platform/asset", "/api/platform/import",
+                draft_paths = {"/api/platform/measurement", "/api/platform/asset", "/api/platform/import",
                                "/api/platform/plan", "/api/platform/apply", "/api/platform/read"}
                 if path in project_paths:
                     process = store.process(body.get("process_id") if path.endswith('/assets') else key)
@@ -518,6 +518,14 @@ def api(method, path, query, body):
                     raise ApiError("이 공장에서 프로젝트를 찾을 수 없습니다.", 404)
                 if method == "GET" and path == "/api/platform/processes":
                     return store.summary(ST.raw, factory_id, workspace)
+                if method == "POST" and path == "/api/platform/measurement":
+                    if not factory or not record.get("equipment_id") or not body.get("source_id"):
+                        raise ApiError("공장과 장치를 선택하세요.")
+                    workspace_equipment(record["equipment_id"], factory_id=factory_id)
+                    source = workspace_equipment(body["source_id"], factory_id=factory_id)
+                    if source.get("assetKind") == "Type":
+                        raise ApiError("설치된 장치를 선택하세요.")
+                    return store.move_measurement(key, body.get("revision"), body.get("index"), source["id"])
                 if method == "POST" and path == "/api/platform/connection":
                     if not factory or not body.get("equipment_id"):
                         raise ApiError("공장과 설비를 선택하세요.")

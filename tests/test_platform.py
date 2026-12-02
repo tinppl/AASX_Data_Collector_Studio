@@ -26,6 +26,24 @@ class PortfolioTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = platform.Portfolio(self.temp.name)
 
+    def test_move_one_value_preserves_other_and_rejects_stale_revision(self):
+        p = self.store.create_process(process())
+        a = self.store.create_asset(p["id"], "PLC")
+        data = project()
+        data["tags"].append(dict(data["tags"][0], name="second"))
+        old = self.store.save_asset(a["id"], data, a["revision"], source_id="original")
+        moved = self.store.move_measurement(a["id"], old["revision"], 0, "new")
+        store = platform.Portfolio(self.temp.name)
+        left, right = store.asset(a["id"]), store.asset(moved["id"])
+        self.assertEqual(left["project"]["tags"], old["project"]["tags"][1:])
+        self.assertEqual(left["project"]["connection"], old["project"]["connection"])
+        self.assertEqual(left["source_equipment_id"], "original")
+        self.assertEqual(right["source_equipment_id"], "new")
+        self.assertEqual(right["project"]["tags"][0]["address"], "")
+        self.assertEqual(right["project"]["asset"], left["project"]["asset"])
+        with self.assertRaises(aas.AasError):
+            store.move_measurement(a["id"], old["revision"], 0, "new")
+
     def test_two_factories_and_multiple_assets_survive_restart(self):
         p1 = self.store.create_process(process())
         p2 = self.store.create_process(dict(process(), factory="가상 2공장"))

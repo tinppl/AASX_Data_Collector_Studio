@@ -535,95 +535,162 @@ function exportPanel(a) {
   });
 }
 function processBoard(view,state){
-  const {h}=PC;
-  const children=new Map(), names=new Map(), ids=new Set(db.assets.map(a=>a.id));
-  const nameKey=a=>JSON.stringify([a.parent,a.name]);
+  const {h}=PC, byId=new Map(db.assets.map(a=>[a.id,a])), children=new Map();
   for(const a of db.assets){
-    names.set(nameKey(a),(names.get(nameKey(a))||0)+1);
-    const key=ids.has(a.parent)?a.parent:'';
-    if(!children.has(key))children.set(key,[]);
-    children.get(key).push(a);
+    const parent=byId.has(a.parent)?a.parent:'';
+    if(!children.has(parent))children.set(parent,[]);
+    children.get(parent).push(a);
   }
-  const roots=children.get('')||[], lines=roots.filter(a=>a.kind.endsWith('라인'));
-  const q=input(query,'공장 전체에서 이름 · 형번 검색');
-  q.type='search';q.setAttribute('aria-label','공정판 설비 검색');
+  const roots=children.get('')||[], params=new URLSearchParams(location.hash.split('?')[1]);
+  if(params.has('root')||params.has('all')){
+    state.root=params.get('root')||'';state.id=state.root;state.y=0;state.query=query='';
+    history.replaceState(history.state,'',inFactory('#/studio?board=1'));
+  }
+  if(!byId.has(state.root))state.root='';
+  const q=input(query,'공장 전체에서 설비 · 센서 · 형번 검색');
+  q.type='search';q.setAttribute('aria-label','공정판 검색');
+  const scope=pick([['','공장 전체'],...roots.map(a=>[a.id,a.name])],state.root);
+  scope.setAttribute('aria-label','라인 또는 독립 설비');
   const groups=h('section',{class:'board-groups','aria-label':'설비 구성'});
-  const info=h('section',{class:'panel board-info','aria-live':'polite'});
-  view.append(q,h('p',{class:'muted'},'현재 설비 구성입니다. 설비를 누르면 측정값과 읽는 장치를 볼 수 있습니다.'),
-    h('div',{class:'board-layout'},groups,info));
-  let drafts=null,error='';
+  const info=h('section',{class:'panel board-info','aria-label':'선택한 설비'});
+  const status=h('p',{class:'muted',role:'status'});
+  view.append(h('div',{class:'board-tools'},scope,q),status,h('div',{class:'board-layout'},groups,info));
+  let drafts=null,error='',activeValue=state.value,selectedButton=null;
+  const records=id=>(drafts||[]).filter(d=>d.equipment_id===id);
+
+  function highlight(source){
+    for(const b of groups.querySelectorAll('[data-equipment]')){
+      b.classList.toggle('board-source',b.dataset.equipment===source);
+    }
+  }
   function describe(){
-    const a=asset(state.id);
-    info.replaceChildren();
-    if(!a){info.append(el('p','설비를 선택하세요.'));return;}
-    info.append(el('small',path(a)),el('h2',a.name));
+    const a=byId.get(state.id);
+    info.replaceChildren();highlight(null);
+    if(!a){info.append(el('h2','설비 정보'),el('p','설비를 선택하면 측정값과 읽는 장치가 표시됩니다.'));return;}
+    const back=btn('← 설비 구성',()=>{selectedButton?.focus();selectedButton?.scrollIntoView({block:'center'});},'board-back');
+    info.append(back,el('small',path(a)),el('h2',a.name));
     const detail=PC.factoryLink('설비 상세',assetHash(a.id)+'&fromBoard=1');
     detail.onclick=()=>state.y=scrollY;
-    const matches=drafts?.filter(d=>d.equipment_id===a.id);
-    let count=0;
-    for(const d of matches||[]){
-      const values=d.measurements||[];count+=values.length;
-      info.append(el('p','읽는 장치 · '+(asset(d.source_equipment_id)?.name||'미지정')),
-        el('p',d.config_matches?'설정 적용됨 · 현장 읽기 별도 확인':'설정 검토 필요'));
-      for(const v of values.slice(0,4))info.append(el('p',PC.measureName(v)));
-      if(values.length>4)info.append(el('small','외 '+(values.length-4)+'개'));
+    const values=records(a.id).flatMap(d=>d.measurements.map((v,i)=>({d,v,i})));
+    const chosen=values.find(x=>x.d.id+':'+x.i===activeValue)||values[0];
+    if(!drafts)info.append(el('p',error||'측정값 확인 중…'));
+    else if(!chosen)info.append(el('p',(children.get(a.id)||[]).length?'하위 설비를 선택하면 해당 설비의 측정값을 볼 수 있습니다.':'이 설비에 등록한 측정값이 없습니다.'));
+    if(chosen){
+      const {d,v,i}=chosen, source=byId.get(d.source_equipment_id);
+      const choices=h('div',{class:'board-values'});
+      for(const x of values){
+        const control=btn(PC.measureName(x.v),()=>{
+          state.value=activeValue=x.d.id+':'+x.i;describe();info.querySelector('[aria-pressed=true]')?.focus();
+        });
+        control.setAttribute('aria-pressed',String(x===chosen));choices.append(control);
+      }
+      info.append(el('h3','측정값 '+values.length+'개'),choices,
+        h('div',{class:'board-route'},el('strong',PC.measureName(v)),el('small','↓ 읽는 장치'),
+          el('strong',source?path(source):'미지정')),
+        el('p',!source?'장치를 지정하세요.':d.config_matches?'설정 적용됨 · 현장 확인 별도':v.address_ready?'설정 검토 필요':'주소·자료형 확인 필요'));
+      highlight(source?.id);
+      const edit=h('details',null,h('summary',null,'연결 편집'));
+      const value=h('div',{class:'drag-value',draggable:true},PC.measureName(v));
+      value.ondragstart=e=>e.dataTransfer.setData('application/x-studio-value',d.id+':'+i);
+      const targets=h('div',{class:'board-targets'});
+      const find=input('','장치 이름 · 형번 검색');find.setAttribute('aria-label','읽을 장치 검색');
+      function showTargets(){
+        const term=find.value.trim().toLowerCase();
+        const list=db.assets.filter(b=>b.assetKind!=='Type').filter(b=>term?(path(b)+' '+identify(b)+' '+b.fields.model).toLowerCase().includes(term):/PLC|CPU|I\/O|통신 모듈/i.test(b.kind)||b.id===source?.id);
+        targets.replaceChildren();
+        for(const b of list){
+          const target=btn(path(b)+(source?.id===b.id?' · 현재 장치':''),()=>move(b));
+          target.disabled=b.id===source?.id;
+          target.ondragover=e=>{if(!target.disabled){e.preventDefault();target.classList.add('drop-ready');}};
+          target.ondragleave=()=>target.classList.remove('drop-ready');
+          target.ondrop=e=>{e.preventDefault();target.classList.remove('drop-ready');
+            if(!target.disabled&&e.dataTransfer.getData('application/x-studio-value')===d.id+':'+i)move(b);};
+          targets.append(target);
+        }
+        if(!list.length)targets.append(el('p','장치 이름으로 공장 전체에서 찾아보세요.'));
+      }
+      async function move(b){
+        if(!await PC.confirmBox(PC.measureName(v)+' → '+path(b)+'. 이 값의 통신·주소·자료형·배율을 초기화합니다. '+(d.tags>1?'별도 초안으로 분리합니다. 기존 작업에서 이 값을 빼려면 원래 초안도 다시 검토·적용하세요. ':'')+'실행 중인 설정은 그대로입니다.',{title:'읽는 장치 변경',ok:'초안 저장'}))return;
+        if(!edit.isConnected)return;
+        try{
+          const result=await PC.api('POST',inFactory('/api/platform/measurement?id='+encodeURIComponent(d.id)),{revision:d.revision,index:i,source_id:b.id});
+          state.value=activeValue=result.id+':0';await load();
+          PC.toast('초안 저장됨 · 읽기 설정을 다시 확인하세요.');
+        }catch(e){PC.toast(e.message,'bad');}
+      }
+      find.oninput=showTargets;showTargets();
+      edit.append(el('p','값을 아래 장치로 끌거나 장치 이름을 누르세요. 다른 장치는 검색하세요.'),value,find,targets);
+      info.append(edit);
     }
-    if(!matches)info.append(el('p',error||'측정값 확인 중…'));
-    else if(!count)info.append(el('p','등록한 측정값이 없습니다.'));
-    const open=btn(matches&&!count?'첫 값 추가':'데이터 연결',async()=>{
+    const open=btn(chosen?'읽기 설정':drafts?'첫 값 추가':'데이터 연결',async()=>{
       state.y=scrollY;open.disabled=true;
-      try{await PC.openFactoryConnection(factoryId,a.id,'&fromBoard=1');}
-      catch(e){info.append(el('p',e.message,'error'));}
-      finally{open.disabled=false;}
+      try{
+        if(chosen)location.hash=PC.assetLink(chosen.d.id,factoryId)+'&fromBoard=1&value='+encodeURIComponent(chosen.v.name);
+        else await PC.openFactoryConnection(factoryId,a.id,'&fromBoard=1');
+      }catch(e){PC.toast(e.message,'bad');}finally{open.disabled=false;}
     },'primary');
     info.append(h('div',{class:'board-modes'},detail,open));
   }
-  function node(a,flat=false){
-    const box=h('div',{class:'board-node'});
-    const duplicate=names.get(nameKey(a))>1;
-    const select=btn((flat?path(a):a.name)+' · '+a.kind+(duplicate?' · '+a.id.slice(-6):''),()=>{
-      state.id=a.id;
-      for(const b of groups.querySelectorAll('[aria-pressed]'))b.setAttribute('aria-pressed',String(b===select));
-      describe();
-      if(matchMedia('(max-width:760px)').matches)info.scrollIntoView({block:'nearest'});
-    });
-    select.setAttribute('aria-pressed',String(a.id===state.id));box.append(select);
-    const items=children.get(a.id);
-    if(!flat&&items?.length){
-      const line=lines.includes(a);
-      const fold=h('details',null,h('summary',null,(line?'설비 ':'구성품 ')+items.length+'개'),
-        h('div',{class:line?'board-grid':'board-children'},items.map(item=>node(item))));
-      fold.open=state.expanded.has(a.id)||(line&&lines.length===1&&!state.closedLine);
-      fold.ontoggle=()=>{
-        if(!fold.isConnected)return;
-        if(fold.open)state.expanded.add(a.id);else state.expanded.delete(a.id);
-        if(line&&lines.length===1)state.closedLine=!fold.open;
-      };
-      box.append(fold);
-    }
-    return box;
-  }
   function draw(){
-    groups.replaceChildren();
-    const term=query.trim().toLowerCase();
-    if(term){
-      const found=db.assets.filter(a=>[path(a),identify(a),a.fields.model,a.id].join(' ').toLowerCase().includes(term));
-      groups.append(...found.map(a=>node(a,true)));
-      if(!found.length)groups.append(el('p','검색 결과가 없습니다.'));
-    }else{
-      groups.append(...lines.map(a=>node(a)));
-      const other=roots.filter(a=>!lines.includes(a));
-      if(other.length)groups.append(el('h3','독립 설비와 자산'),h('div',{class:'board-grid'},other.map(a=>node(a))));
-      if(!roots.length)groups.append(el('p','위에서 설비를 등록하거나 AASX를 가져오세요.'));
+    const term=query.trim().toLowerCase(), visible=new Set();
+    let count=0;
+    if(term)for(const a of db.assets){
+      if(![a.name,a.kind,a.fields.model,a.fields.serial,a.id].join(' ').toLowerCase().includes(term))continue;
+      count++;let current=a;
+      while(current&&!visible.has(current.id)){visible.add(current.id);current=byId.get(current.parent);}
     }
+    const shown=a=>!term||visible.has(a.id);
+    selectedButton=null;
+    function node(a,major=false){
+      const box=h('div',{class:'board-node'+(major?' branch-root':'')});
+      const select=btn('',()=>{
+        state.id=a.id;state.value=activeValue=null;
+        selectedButton?.setAttribute('aria-pressed','false');selectedButton=select;
+        select.setAttribute('aria-pressed','true');describe();
+        if(matchMedia('(max-width:760px)').matches)info.scrollIntoView({block:'start'});
+      });
+      const n=records(a.id).reduce((sum,d)=>sum+d.tags,0);
+      const dup=(children.get(a.parent||'')||[]).some(b=>b.id!==a.id&&b.name===a.name);
+      select.append(el('strong',a.name),el('small',a.kind+(dup?' · '+a.id.slice(-6):'')+(n?' · 측정값 '+n+'개':'')));
+      select.dataset.equipment=a.id;
+      select.setAttribute('aria-pressed',String(a.id===state.id));
+      if(a.id===state.id)selectedButton=select;
+      box.append(select);
+      const items=(children.get(a.id)||[]).filter(shown);
+      const sensor=b=>/센서|sensor/i.test(b.kind);
+      for(const [label,subset] of [[major?'설비':'구성품',items.filter(b=>!sensor(b))],['센서',items.filter(sensor)]]){
+        if(!subset.length)continue;
+        const key=a.id+label, fold=h('details',null,h('summary',null,label+' '+subset.length+'개'),
+          h('div',{class:major?'board-grid':'board-children'},subset.map(b=>node(b))));
+        state.folds??=new Map();
+        fold.open=!!term||(state.folds.get(key)??(major&&label==='설비'));
+        fold.ontoggle=()=>{if(!term&&fold.isConnected)state.folds.set(key,fold.open);};
+        box.append(fold);
+      }
+      return box;
+    }
+    scope.value=term?'':state.root;
+    state.rootName=byId.get(state.root)?.name||'';
+    const list=roots.filter(a=>term?shown(a):!state.root||state.root===a.id);
+    groups.replaceChildren();
+    for(const a of list.filter(a=>a.kind.endsWith('라인')))groups.append(node(a,true));
+    const other=list.filter(a=>!a.kind.endsWith('라인'));
+    if(other.length)groups.append(el('h3','독립 설비와 자산'),h('div',{class:'board-grid'},other.map(a=>node(a))));
+    status.textContent=term?'공장 전체 검색 · '+count+'개 일치':'설비 이름을 눌러 정보를 보고, 아래 항목을 펼쳐 구성을 확인하세요.';
+    if(!list.length)groups.append(el('p',term?'검색 결과가 없습니다.':'설비를 등록하거나 AASX를 가져오세요.'));
     describe();
   }
-  q.oninput=()=>{state.query=query=q.value;state.id='';state.y=0;draw();};
-  draw();
-  if(state.y)requestAnimationFrame(()=>{if(groups.isConnected)scrollTo(0,state.y);});
-  PC.api('GET',inFactory('/api/platform/processes')).then(data=>{
-    drafts=data.processes.flatMap(p=>p.assets);
-  }).catch(e=>{error='연결 조회 실패 · '+e.message;}).finally(()=>{if(info.isConnected)describe();});
+  scope.onchange=()=>{state.root=scope.value;state.id=scope.value;state.query=query=q.value='';state.y=0;draw();};
+  q.oninput=()=>{
+    if(!query)state.beforeSearch=state.id;
+    state.query=query=q.value;state.id=query?'':state.beforeSearch;state.y=0;draw();
+  };
+  async function load(){
+    try{drafts=(await PC.api('GET',inFactory('/api/platform/processes'))).processes.flatMap(p=>p.assets);}
+    catch(e){drafts=null;error='연결 조회 실패 · '+e.message;}
+    if(info.isConnected)draw();
+  }
+  draw();load().then(()=>{if(state.y&&groups.isConnected)scrollTo(0,state.y);});
 }
 function list(view) {
   const panel=el('section',undefined,'panel'), filters=el('div',undefined,'filters'), rows=el('div');
@@ -902,7 +969,7 @@ function render(){
       modes.append(link);
     }
     view.append(modes);
-    if(board)processBoard(view,state);else list(view);
+    if(board){$('title').textContent='공정판';processBoard(view,state);}else list(view);
   } else list(view);
 }
 async function assignPanel(a) {

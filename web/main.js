@@ -42,11 +42,11 @@
       if (a.dataset.id === 'factories') {
         if (ROUTES.indexOf(r)<5) sessionStorage.setItem('homeFactory',PC.factoryId());
         a.href = PC.factoryPath('#/factories',sessionStorage.getItem('homeFactory') || '');
-        a.hidden = !PC.factoryId() && r[0]==='factories';
+        a.hidden = true;
       }
       if (a.dataset.id === r[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    if (ROUTES.indexOf(r)>=5) main.prepend(h('p',{class:'scope-note'},'전체 수집기 · 다른 공장의 장치와 작업에도 변경 사항이 적용될 수 있습니다.'));
+    if (ROUTES.indexOf(r)>=5) main.prepend(h('div',{class:'scope-note'},PC.factoryLink('← '+(sessionStorage.getItem('homeFactory') ? (sessionStorage.getItem('homeName')||'공장')+' 홈':'공장 선택'),PC.factoryPath('#/factories',sessionStorage.getItem('homeFactory')||'')),'전체 수집기 · 다른 공장의 장치와 작업에도 변경 사항이 적용될 수 있습니다.'));
     const tools = $('#collection-navigation');
     tools.classList.toggle('current', Boolean(tools.querySelector('[aria-current]')));
     document.title = r[1] + ' · AASX Studio';

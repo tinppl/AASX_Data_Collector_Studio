@@ -137,7 +137,7 @@ class Portfolio:
         doc = self.load()
         processes = {pid: item for pid, item in doc["processes"].items()
                      if item.get("factory_id") == factory["id"]}
-        choices = [{"id": row["id"], "name": processes[row["process_id"]]["name"],
+        choices = [{"id": row["id"], "name": processes[row["process_id"]]["name"] + " · " + ", ".join(t.get("label") or t["name"] for t in row["project"]["tags"][:2]),
                     "tags": len(row["project"]["tags"])}
                    for row in doc["assets"].values()
                    if row["process_id"] in processes and row.get("equipment_id") == equipment["id"]]
@@ -204,6 +204,32 @@ class Portfolio:
             record["source_equipment_id"] = source_id
         self.write(doc)
         return self.public_asset(record)
+
+    def move_measurement(self, aid, revision, index, source_id):
+        doc = self.load()
+        row = self.find(doc, "assets", aid)
+        self.check_revision(row, revision)
+        tags = row["project"]["tags"]
+        if type(index) is not int or not 0 <= index < len(tags):
+            raise aas.AasError("측정값을 다시 선택하세요.")
+        if row.get("source_equipment_id") == source_id:
+            return {"id": aid}
+        row.update(revision=new_id(), updated_at=aas.stamp())
+        if len(tags) > 1:
+            if len(doc["assets"]) >= 1000:
+                raise aas.AasError("초안 저장 한도를 초과했습니다.")
+            moved = tags.pop(index)
+            row = copy.deepcopy(row)
+            row.pop("binding_scope", None)
+            row.update(id=new_id(), revision=new_id())
+            doc["assets"][row["id"]] = row
+            row["project"]["tags"] = [moved]
+        row["source_equipment_id"] = source_id
+        row["project"]["connection"] = aas.initial_project()["connection"]
+        row["project"]["tags"][0].update(address="", type="", factor=1, offset=0,
+                                           area="holding", word_order="big")
+        self.write(doc)
+        return {"id": row["id"]}
 
     def import_asset(self, aid, raw):
         doc = self.load()
@@ -282,7 +308,7 @@ class Portfolio:
                                   for section, values in plan["additions"].items() for name, value in values.items())
                 assets.append({"id": asset["id"], "name": (item["name"] if item else asset["project"]["asset"]["name"]) or "이름 없는 설비",
                     "equipment_id": asset.get("equipment_id"), "source_equipment_id": asset.get("source_equipment_id"),
-                    "measurements": [{"name": tag["name"], "label": tag.get("label") or tag["name"],
+                    "revision": asset["revision"], "measurements": [{"name": tag["name"], "label": tag.get("label") or tag["name"],
                                       "address_ready": bool(tag["address"] and tag["type"])}
                                      for tag in asset["project"]["tags"]],
                     "updated_at": asset["updated_at"], "source": asset["source"], "tags": len(asset["project"]["tags"]),

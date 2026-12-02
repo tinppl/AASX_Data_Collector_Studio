@@ -643,16 +643,16 @@ input[type="radio"] {
   padding: 10px 14px;
   margin-bottom: 16px;
   border: 1px solid var(--line);
-  border-left-width: 4px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius);
   background: var(--panel);
 }
 .banner.info {
-  border-left-color: var(--accent);
+  border-color: var(--accent);
   background: var(--accent-bg);
 }
 .banner.warn {
-  border-left-color: #e2a63b;
+  border-color: #e2a63b;
   background: var(--warn-bg);
 }
 .banner .btn {
@@ -815,12 +815,13 @@ input[type="radio"] {
   color: var(--panel);
   padding: 10px 14px;
   border-radius: var(--radius);
-  border-left: 4px solid var(--lamp-on);
+  border: 1px solid var(--lamp-on);
+  overflow-wrap: anywhere;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
   animation: pop 0.14s ease-out;
 }
 .toast.bad {
-  border-left-color: #ff6a5c;
+  border-color: #ff6a5c;
 }
 
 /* ---------- 선택 · 칩 · 타일 ---------- */
