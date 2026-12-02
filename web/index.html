@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AASX 스튜디오 · PLC Collector</title>
+<title>AASX 스튜디오</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='5' fill='%232dbe6e'/%3E%3Cpath d='M5 17h5V9h6v8h5' fill='none' stroke='%2306210f' stroke-width='2.2' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/portfolio.css">
+<link rel="stylesheet" href="/assets.css">
 <script>
   try {
     var t = localStorage.getItem('theme');
@@ -17,9 +19,9 @@
 </head>
 <body>
 <header class="rail">
-  <a class="brand" href="#/">
+  <a class="brand" href="#/factories">
     <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="5" fill="#2dbe6e"/><path d="M5 17h5V9h6v8h5" fill="none" stroke="#06210f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>
-    <span>PLC Collector <small>DX WORKSPACE</small></span>
+    <span>AASX Studio</span>
   </a>
   <nav id="nav" aria-label="주 메뉴"></nav>
   <div class="rail-end">
@@ -29,13 +31,22 @@
   </div>
 </header>
 <main id="main"></main>
+<template id="equipment-template">
+<section class="top"><div><nav id="breadcrumb" aria-label="현재 위치" hidden></nav><h1 id="title" tabindex="-1">자산 목록</h1><p id="subtitle"></p></div><div class="actions"><button id="import">기존 AASX 가져오기</button><button class="primary" id="add">설비 등록</button><button class="primary" id="export" hidden>설비 파일 받기 (AASX)</button><details id="asset-actions" hidden><summary>자산 작업</summary><div><button id="assign" hidden>공장 소속 지정</button><button class="delete-action" id="delete">자산 삭제 검토</button></div></details></div></section>
+<input type="file" id="file" accept=".json,.aasx" hidden>
+<div id="content"><p role="status">자산 목록을 불러오는 중…</p></div><p role="status" id="notice"></p>
+<dialog id="drawer" aria-labelledby="dialogtitle"><div class="dialoghead"><h2 id="dialogtitle"></h2><button id="close" aria-label="닫기">닫기</button></div><form id="form"></form></dialog>
+</template>
 <div id="toasts" aria-live="polite"></div>
 <div id="modal-root"></div>
 <script src="/ui.js"></script>
 <script src="/pages1.js"></script>
 <script src="/pages2.js"></script>
 <script src="/pages3.js"></script>
+<script src="/factories.js"></script>
 <script src="/studio.js"></script>
+<script src="/portfolio.js"></script>
+<script src="/assets.js"></script>
 <script src="/main.js"></script>
 </body>
 </html>

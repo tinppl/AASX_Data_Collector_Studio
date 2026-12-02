@@ -25,3 +25,10 @@ Thumbs.db
 
 #data
 data/
+# Local design previews and review captures (keep surface contracts)
+.impeccable/config.local.json
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/options.json
+.impeccable/plc-brief.txt
+.impeccable/aas-schema.json

@@ -1,0 +1,138 @@
+import base64
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+
+import asset_workspace as workspace
+import aas_service as aas
+
+
+class AssetWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.state = workspace.request(self.temp.name, 'GET', {})
+
+    def change(self, op, **args):
+        self.state = workspace.request(self.temp.name, 'POST', dict(op=op, revision=self.state['revision'], **args))
+        return self.state['focus']
+
+    def test_handover_keeps_old_cpu_evidence_and_attachment(self):
+        rack = self.change('create', name='가상 랙', kind='랙')
+        old = self.change('create', name='이전 CPU', kind='CPU', parent=rack, slot='01')
+        new = self.change('create', name='교체 CPU', kind='CPU')
+        payload = base64.b64encode(b'virtual manual').decode()
+        self.change('maintenance', id=rack, kind='문서', name='이전 CPU 매뉴얼', date='2026-11-26',
+                    target=old, evidence='가상 정비 기록',
+                    attachment=dict(name='manual.txt', type='text/plain', content=payload))
+        self.change('replace', id=old, replacement=new)
+        entry = next(item['maintenance'][0] for item in self.state['assets'] if item['id'] == rack)
+        self.assertNotIn('content', entry['attachment'])
+        self.assertEqual(workspace.request(self.temp.name, 'GET', {}, attachment=entry['id'])['content'], payload)
+        exported = workspace.request(self.temp.name, 'POST', dict(op='export', revision=self.state['revision'],
+                                                                 id=rack, maintenance=True))
+        inspected = aas.inspect_upload('handover.aasx', exported['content'])['preserved']
+        shell_ids = {s['assetInformation']['globalAssetId'] for s in inspected['environment']['assetAdministrationShells']}
+        self.assertEqual(shell_ids, {rack, new})
+        model = next(m for m in inspected['environment']['submodels'] if m['idShort'] == 'MaintenanceRecords')
+        values = {v['idShort']: v['value'] for v in model['submodelElements'][0]['value']}
+        self.assertEqual(values['target'], old)
+        self.assertEqual(inspected['parts'][values['Attachment'].lstrip('/')], payload)
+
+    def test_atomic_placement_move_replace_and_connections(self):
+        rack = self.change('create', name='R', kind='랙')
+        cpu = self.change('create', name='C', kind='CPU', parent=rack, slot='01')
+        with self.assertRaises(ValueError):
+            self.change('create', name='X', kind='CPU', parent=rack, slot='1')
+        with self.assertRaises(ValueError):
+            self.change('place', id=rack, parent=cpu)
+        spare = self.change('create', name='Spare', kind='CPU')
+        switch = self.change('create', name='Switch', kind='스위치', related=cpu,
+                             relation='포트 연결', **{'from':'ETH','to':'P01'})
+        self.change('replace', id=cpu, replacement=spare)
+        self.assertEqual(len(self.state['assets']), 4)
+        self.assertFalse(workspace.asset(self.state, switch)['parent'])
+        self.assertTrue(self.state['links'][0]['review'])
+        self.assertEqual(workspace.asset(self.state, spare)['slot'], '01')
+        with self.assertRaises(ValueError):
+            workspace.request(self.temp.name, 'POST', dict(op='edit', id=rack, revision=0))
+
+    def test_exchange_registration_is_optional_and_preserves_source(self):
+        rack = self.change('create', name='메인 랙', kind='랙')
+        child = self.change('create', name='통신', kind='통신 모듈', parent=rack, slot='2')
+        self.change('edit', id=child, name='통신', kind='통신 모듈', fields={'model':'Sample','address':'private-address'})
+        for include in (False, True):
+            payload = workspace.request(self.temp.name,'POST',dict(op='export', revision=self.state['revision'],
+                                        id=rack,registration=include))['content']
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(payload))) as z:
+                env = json.loads(z.read('aasx/data.json'))
+            self.assertNotIn('private-address',str(env))
+            self.assertEqual('Sample' in str(env), include)
+            raw = dict(filename='test.aasx', content=payload)
+            report = workspace.preview(raw)
+            rows = report['shells']
+            self.assertEqual(rows[1]['parent'],rack)
+            with tempfile.TemporaryDirectory() as folder:
+                opts = dict(op='import', selected=[r['id'] for r in rows], **raw)
+                state = workspace.request(folder,'POST',dict(opts,revision=0))
+                state = workspace.request(folder,'POST',dict(opts,revision=1))
+                self.assertEqual(len(state['assets']),2)
+                actual = workspace.asset(state,child)
+                self.assertEqual(actual['parent'],rack)
+                self.assertEqual(actual['slot'],'02' if include else '')
+                self.assertEqual(workspace.request(folder,'GET',{},report['sha'])['content'], payload)
+
+    def test_optional_connections_keep_external_switch_independent(self):
+        rack = self.change('create', name='Rack', kind='Rack')
+        cpu = self.change('create', name='CPU', kind='CPU', parent=rack, slot='01')
+        switch = self.change('create', name='Switch', kind='Switch', related=cpu,
+                             relation='포트 연결', **{'from':'Ethernet', 'to':'P01'})
+        for enabled in (False, True):
+            result = workspace.request(self.temp.name, 'POST', dict(op='export', id=rack,
+                                       revision=self.state['revision'], connections=enabled))
+            raw = dict(filename='unit.aasx', content=result['content'])
+            report = workspace.preview(raw)
+            self.assertEqual(len(report['shells']), 3 if enabled else 2)
+            with tempfile.TemporaryDirectory() as folder:
+                selection = [s['id'] for s in report['shells']]
+                state = workspace.request(folder, 'POST', dict(op='import', revision=0, selected=selection, **raw))
+                self.assertEqual(len(state['links']), int(enabled))
+                if enabled:
+                    self.assertFalse(workspace.asset(state, switch)['parent'])
+                    self.assertEqual(state['links'][0], self.state['links'][0])
+
+    def test_import_comanaged_component_and_selected_source_models(self):
+        root = self.change('create', name='Rack', kind='Rack')
+        self.change('create', name='Module', kind='Module', parent=root)
+        env = workspace.environment(self.state, root)
+        env['assetAdministrationShells'].pop()
+        node = env['submodels'][0]['submodelElements'][0]['statements'][0]
+        node.pop('globalAssetId')
+        node['entityType'] = 'CoManagedEntity'
+        source = dict(id='urn:example:source', modelType='Submodel', idShort='Source')
+        mapping = dict(id='urn:example:mapping', modelType='Submodel', idShort='Mapping',
+                       submodelElements=[dict(idShort='Target', modelType='ReferenceElement',
+                                              value=workspace.model_ref([('Submodel', source['id'])]))])
+        for model in (source, mapping):
+            env['submodels'].append(model)
+            env['assetAdministrationShells'][0]['submodels'].append(workspace.model_ref([('Submodel',model['id'])]))
+        raw = dict(filename='fixture.aasx', content=base64.b64encode(aas.pack_environment(env,{},{})).decode())
+        preview = workspace.preview(raw)
+        rows = preview['shells']
+        self.assertTrue(rows[1]['component'])
+        self.assertEqual(rows[1]['parent'],root)
+        with tempfile.TemporaryDirectory() as folder:
+            opts = dict(op='import', selected=[r['id'] for r in rows], **raw)
+            workspace.request(folder,'POST',dict(opts, revision=0))
+            state = workspace.request(folder,'POST',dict(opts, revision=1))
+            self.assertEqual(len(state['assets']), 2)
+            args = dict(revision=2, id=root, source=preview['sha'])
+            options = workspace.request(folder,'POST',dict(args, op='source-options'))['options']
+            self.assertEqual(len(options), 2)
+            with self.assertRaisesRegex(ValueError, 'Source'):
+                workspace.request(folder,'POST',dict(args, op='export', models=[mapping['id']]))
+            result = workspace.request(folder,'POST',dict(args, op='export', models=[m['id'] for m in options]))
+            restored = workspace.preview(dict(filename='out.aasx', content=result['content']))
+            self.assertEqual(len(restored['submodels']), 3)

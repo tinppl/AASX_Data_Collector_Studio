@@ -14,6 +14,7 @@ import posixpath
 import re
 import uuid
 import zipfile
+import aas_extensions as extensions
 from datetime import datetime, timezone
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
@@ -27,7 +28,7 @@ AAS_REL = "http://admin-shell.io/aasx/relationships/"
 MAX_UPLOAD = 3 * 1024 * 1024
 MAX_EXPANDED = 16 * 1024 * 1024
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
-SOURCE_ADAM = "https://buy.advantech.com/Buy-Online/bymodel-ADAM-6017.htm"
+SOURCE_ADAM = "https://www.advantech.com/en-us/products/a67f7853-013a-4b50-9b20-01798c56b090/adam-6017/mod_426ac8aa-4c77-4e4e-aed7-b41b9b387cf9"
 SOURCE_LS = "https://sol.ls-electric.com/ww/en/product/document/2895"
 
 
@@ -97,12 +98,22 @@ def normalize(raw):
             if not isinstance(v, str) or len(v) > 500 or invalid_unicode(v) or any(ord(ch) < 32 for ch in v):
                 raise AasError(f"신호 {i + 1} {k}: 텍스트 형식을 확인하세요.")
             clean[k] = v.strip()
+        if "label" in tag:
+            label = tag["label"]
+            if not isinstance(label, str) or len(label) > 100 or invalid_unicode(label) or any(ord(ch) < 32 for ch in label):
+                raise AasError(f"신호 {i + 1}: 값 이름은 100자 이내의 텍스트를 입력하세요.")
+            clean["label"] = label.strip()
         for k, default in (("factor", 1), ("offset", 0)):
             v = tag.get(k, default)
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
                 raise AasError(f"신호 {i + 1} {k}: 유한한 숫자를 입력하세요.")
             clean[k] = v
         result["tags"].append(clean)
+    if "extensions" in raw:
+        try:
+            result["extensions"] = extensions.normalize(raw["extensions"])
+        except (ValueError, TypeError) as e:
+            raise AasError(str(e)) from e
     return result
 
 
@@ -140,6 +151,8 @@ def assess(raw):
     names = set()
     for i, t in enumerate(p["tags"]):
         prefix = f"tags.{i}"
+        if "label" in t and not t["label"]:
+            issue("blocker", prefix + ".name", f"신호 {i + 1}: 보고 싶은 값의 이름을 입력하세요.", "예: 탱크 온도")
         if not ID_RE.fullmatch(t["name"]) or t["name"] in names:
             issue("blocker", prefix + ".name", f"신호 {i + 1}: 고유한 영문 이름이 필요합니다.", "영문자로 시작하는 영문·숫자·밑줄 조합을 사용하세요. 예: FlowRate")
         names.add(t["name"])
@@ -149,7 +162,9 @@ def assess(raw):
             issue("blocker", prefix + ".word_order", f"신호 {i + 1}: 워드 순서가 올바르지 않습니다.", "상위/하위 워드 순서를 선택하세요.")
         if t["semantic_id"] and not iri(t["semantic_id"]):
             issue("error", prefix + ".semantic_id", f"신호 {i + 1}: 의미 식별자 형식이 올바르지 않습니다.", "urn:… 또는 https://… 형태의 IRI를 입력하거나 비워 두세요.")
-        if supported and t["address"]:
+        if not t["type"]:
+            issue("blocker", prefix + ".type", f"신호 {i + 1}: 자료형을 확인하세요.", "장치 매뉴얼에서 값의 자료형을 확인하세요.")
+        if supported and t["address"] and t["type"]:
             try:
                 tag = Tag(t["name"], dict(t, device="asset"), c["protocol"])
                 if tag.address < 0 or (c["protocol"] == "modbus_tcp" and tag.address + tag.words > 65536):
@@ -207,32 +222,65 @@ def environment(raw):
         "submodelElements": [property_("ProfileVersion", "1"),
             {"modelType": "Blob", "idShort": "CollectorProject", "contentType": "application/json",
              "value": base64.b64encode(json.dumps(p, ensure_ascii=False, allow_nan=False).encode()).decode()}]}
+    connection["submodelElements"].extend(property_(k.title().replace('_', ''), v,
+        "xs:integer" if isinstance(v, int) else "xs:string") for k, v in c.items())
     signals = {"modelType": "Submodel", "id": subid("signals"), "idShort": "SignalDefinitions", "kind": "Instance",
                "submodelElements": []}
     for i, tag in enumerate(p["tags"]):
         element = {"modelType": "SubmodelElementCollection", "idShort": f"Signal{i + 1}",
                    "value": [property_(k, tag[v]) for k, v in (("Name", "name"), ("Address", "address"),
-                       ("DataType", "type"), ("Unit", "unit"), ("WordOrder", "word_order")) if tag[v]]}
+                       ("DataType", "type"), ("Unit", "unit"), ("WordOrder", "word_order"), ("Area", "area")) if tag[v]]}
+        element["value"].extend([property_("Factor", tag["factor"], "xs:double"), property_("Offset", tag["offset"], "xs:double")])
         if tag["semantic_id"]:
             element["semanticId"] = {"type": "ExternalReference", "keys": [{"type": "GlobalReference", "value": tag["semantic_id"]}]}
         signals["submodelElements"].append(element)
     submodels = [info, connection, signals]
+    extra, concepts, _ = extensions.sections(p.get("extensions", {}), subid)
+    submodels.extend(extra)
     if not signals["submodelElements"]:
         del signals["submodelElements"]
-    return {"assetAdministrationShells": [{"modelType": "AssetAdministrationShell", "id": a["aas_id"],
+    env = {"assetAdministrationShells": [{"modelType": "AssetAdministrationShell", "id": a["aas_id"],
         "idShort": "AssetShell", "assetInformation": {"assetKind": "Instance", "globalAssetId": a["asset_id"]},
         "submodels": [{"type": "ModelReference", "keys": [{"type": "Submodel", "value": s["id"]}]} for s in submodels]}],
         "submodels": submodels}
+    if concepts:
+        env["conceptDescriptions"] = concepts
+    retained = p.get('extensions', {}).get('external', {}).get('environment', {})
+    for key in ('submodels', 'conceptDescriptions', 'assetAdministrationShells'):
+        for item in retained.get(key, []):
+            match = next((e for e in env.get(key, []) if e['id'] == item['id']), None)
+            if match is not None:
+                if key != 'assetAdministrationShells':
+                    raise AasError('외부 모델과 새 모델의 식별자가 충돌합니다. 원본을 유지하고 식별자를 검토하세요.')
+                refs = match.setdefault('submodels', [])
+                refs.extend(r for r in item.get('submodels', []) if r not in refs)
+            else:
+                env.setdefault(key, []).append(copy.deepcopy(item))
+    return env
 
 
 def package(raw):
     env = environment(raw)
+    p = normalize(raw)
+    _, _, parts = extensions.sections(p.get("extensions", {}), lambda name: name)
+    parts.update({path: base64.b64decode(content, validate=True)
+                  for path, content in p.get('extensions', {}).get('external', {}).get('parts', {}).items()})
+    mime = {path: doc['content_type'] for path, doc in
+            zip(parts, p.get('extensions', {}).get('documents', [])) if path.startswith('aasx/documents/')}
+    return pack_environment(env, parts, mime)
+
+
+def pack_environment(env, parts, mime):
+    from xml.sax.saxutils import quoteattr
     buf = io.BytesIO()
     types = ('<?xml version="1.0" encoding="utf-8"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="json" ContentType="application/json"/>'
-        '<Override PartName="/aasx/aasx-origin" ContentType="text/plain"/></Types>')
+        '<Override PartName="/aasx/aasx-origin" ContentType="text/plain"/>' +
+        ''.join('<Override PartName=' + quoteattr('/' + path) + ' ContentType=' +
+                quoteattr(mime.get(path, 'application/octet-stream')) + '/>'
+                for path in parts) + '</Types>')
     def rel(kind, target):
         root = ET.Element("Relationships", {"xmlns": REL})
         ET.SubElement(root, "Relationship", {"Id": "r1", "Type": AAS_REL + kind, "Target": target})
@@ -243,6 +291,13 @@ def package(raw):
         z.writestr("aasx/aasx-origin", "")
         z.writestr("aasx/_rels/aasx-origin.rels", rel("aas-spec", "/aasx/data.json"))
         z.writestr("aasx/data.json", json.dumps(env, ensure_ascii=False, indent=2, allow_nan=False))
+        for path, content in parts.items():
+            z.writestr(path, content)
+        if parts:
+            root = ET.Element('Relationships', {'xmlns': REL})
+            for i, path in enumerate(parts):
+                ET.SubElement(root, 'Relationship', {'Id': 'd' + str(i), 'Type': AAS_REL + 'aas-suppl', 'Target': '/' + path})
+            z.writestr('aasx/_rels/data.json.rels', ET.tostring(root, encoding='utf-8', xml_declaration=True))
     return buf.getvalue()
 
 
@@ -292,7 +347,7 @@ def _target(source, target):
     return resolved
 
 
-def inspect_upload(filename, encoded):
+def inspect_upload(filename, encoded, *, preserve_all=False):
     if not isinstance(filename, str) or not filename.lower().endswith((".aasx", ".json")):
         raise AasError(".aasx 또는 AAS Environment .json 파일을 선택하세요. XML 모델은 아직 지원하지 않습니다.")
     if not isinstance(encoded, str) or len(encoded) > (MAX_UPLOAD * 4 // 3 + 8):
@@ -367,7 +422,7 @@ def inspect_upload(filename, encoded):
         if not isinstance(keys, list):
             raise AasError("서브모델 의미 식별자 형식이 올바르지 않습니다.")
         if any(isinstance(k, dict) and k.get("value") == PROFILE for k in keys):
-            if project is not None or len(shells) != 1:
+            if project is not None:
                 raise AasError("자동 매핑은 단일 설비·단일 수집 프로필만 지원합니다.")
             elements = sm.get("submodelElements", [])
             if not isinstance(elements, list):
@@ -379,13 +434,46 @@ def inspect_upload(filename, encoded):
                 project = normalize(_json(base64.b64decode(blobs[0]["value"], validate=True)))
             except (ValueError, TypeError) as e:
                 raise AasError("수집 프로필을 읽을 수 없습니다: " + str(e)) from e
-            shell = shells[0]
+            shell = next((s for s in shells if s['id'] == project['asset']['aas_id']), shells[0])
             if project["asset"]["aas_id"] != shell["id"] or project["asset"]["asset_id"] != shell["assetInformation"].get("globalAssetId"):
                 raise AasError("AAS 설비 식별자와 수집 프로필의 식별자가 다릅니다.")
             refs = shell.get("submodels", [])
             if not any(isinstance(ref, dict) and isinstance(ref.get("keys"), list) and any(isinstance(k, dict) and k.get("value") == sm["id"] for k in ref["keys"]) for ref in refs):
                 raise AasError("수집 프로필이 AAS에서 참조되지 않습니다.")
-    return {"filename": os.path.basename(filename), "sha256": hashlib.sha256(data).hexdigest(),
+            if not filename.lower().endswith('.json'):
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    _, _, expected = extensions.sections(project.get('extensions', {}), lambda name: name)
+                    expected.update({path: base64.b64decode(value, validate=True) for path, value in
+                        project.get('extensions', {}).get('external', {}).get('parts', {}).items()})
+                    for path, content in expected.items():
+                        if path not in archive.namelist() or archive.read(path) != content:
+                            raise AasError('첨부 파일과 수집 프로필의 내용이 일치하지 않습니다.')
+    preserved = None
+    if project is None or preserve_all:
+        preserved_env = copy.deepcopy(env)
+        preserved_parts = {}
+        if not filename.lower().endswith('.json'):
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                for entry in archive.infolist():
+                    if entry.is_dir() or entry.filename.endswith('.rels') or entry.filename in ('[Content_Types].xml', origins[0], json_specs[0]):
+                        continue
+                    path = 'aasx/retained/' + hashlib.sha256(entry.filename.encode()).hexdigest()
+                    preserved_parts[path] = base64.b64encode(archive.read(entry)).decode()
+                    def rewrite(node):
+                        if isinstance(node, dict):
+                            if node.get('modelType') == 'File' and isinstance(node.get('value'), str):
+                                try:
+                                    target = _target(json_specs[0], node['value'])
+                                except AasError:
+                                    target = None
+                                if target == entry.filename:
+                                    node['value'] = '/' + path
+                            for v in node.values(): rewrite(v)
+                        elif isinstance(node, list):
+                            for v in node: rewrite(v)
+                    rewrite(preserved_env)
+        preserved = {'environment': preserved_env, 'parts': preserved_parts}
+    return {"preserved": preserved, "filename": os.path.basename(filename), "sha256": hashlib.sha256(data).hexdigest(),
             "shells": [{"id": s["id"], "name": s.get("idShort", s["id"]),
                         "asset_id": (s.get("assetInformation") or {}).get("globalAssetId", "")
                         if isinstance(s.get("assetInformation"), dict) else ""} for s in shells],
@@ -396,12 +484,12 @@ def inspect_upload(filename, encoded):
             "validation": "패키지/프로필 검사만 수행했습니다. 전체 메타모델·IDTA 템플릿 적합성은 미검증입니다."}
 
 
-def config_plan(raw, existing):
+def config_plan(raw, existing, scope=None):
     p = normalize(raw)
     report = assess(p)
     if not report["can_apply"]:
         raise AasError("수집 설정을 적용하기 전에 오류와 매핑 누락을 수정하세요.")
-    token = hashlib.sha256(p["asset"]["asset_id"].encode()).hexdigest()[:12]
+    token = hashlib.sha256((scope or p["asset"]["asset_id"]).encode()).hexdigest()[:12]
     device = "aas_" + token
     job = device + "_monitor"
     c = p["connection"]

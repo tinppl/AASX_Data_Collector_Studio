@@ -575,9 +575,9 @@ input[type="radio"] {
 }
 .lamp.on {
   background: var(--lamp-on);
-  box-shadow:
-    0 0 0 3px rgba(45, 190, 110, 0.24),
-    0 0 10px rgba(45, 190, 110, 0.6);
+  outline: 1px solid var(--lamp-on);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .lamp.comm {
   background: repeating-linear-gradient(
@@ -585,7 +585,8 @@ input[type="radio"] {
     #e2a63b 0 3px,
     var(--panel) 3px 6px
   );
-  box-shadow: 0 0 0 1px #e2a63b;
+  outline: 1px solid #e2a63b;
+  box-shadow: none;
 }
 .lamp-item.is-on .lamp-state {
   color: var(--ok);

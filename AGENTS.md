@@ -6,6 +6,8 @@
 
 ## 구현 원칙
 
+- 이 프로젝트의 모든 대화에서 AAS/AASX 설계와 추천은 적용 가능한 공식 표준을 우선한다. AAS 메타모델·패키지 규격과 IDTA 공식 서브모델의 적용 범위, 채택 버전, 필수 요소·카디널리티·참조 규칙을 근거로 설명한다.
+- 설비 구성 계층의 공통 교환 형식은 IDTA 02011 `HierarchicalStructures`로 한다. 슬롯·기간 등 앱 장착 기록은 필요할 때 별도로 보관하고, 그 기록을 원천으로 표준 계층을 생성한다. 표준에서 다루지 않는 요구는 앱 확장으로 구분한다.
 - 한국어 현장 담당자를 위한 구체적인 설명, 수정 가능한 초안, 단계별 점검을 유지한다.
 - PLC 주소·타입·단위·스케일·모듈 호환성을 추측해서 검증된 정보처럼 저장하지 않는다.
 - AASX 가져오기/저장은 네트워크 접속 또는 수집 시작을 유발하지 않는다. 설정 적용은 미리보기 후 명시적 동작으로 수행한다.
@@ -20,8 +22,10 @@
 
 ```text
 python -m unittest discover -s tests -v
-python -m compileall -q aas_service.py server.py
+python -m compileall -q aas_service.py platform_service.py server.py
 node --check web/studio.js
+node --check web/portfolio.js
+node --check web/main.js
 ```
 
 내보내기 구조를 바꾸면 `pip install -r requirements-dev.txt` 후 `python tools/validate_aas_schema.py`로 고정한 IDTA 스키마와 대조한다. 네트워크가 없으면 이전에 받은 스키마를 `--schema`로 전달한다. Windows 샌드박스가 소켓/원자적 파일 교체를 차단할 경우 제품 오류와 환경 제약을 구분한다.

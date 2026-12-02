@@ -30,13 +30,14 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import engine
 import aas_service as aas
+import platform_service as platform
 from engine import ConfigError, Reader, Runner, build_config, make_client
 from modbus_tcp import ModbusError
 from simulator import FAULT_DEFS, Simulator
 from tagcodec import BIT_AREAS, Tag
 from xgt import XgtError, XgtPlcError
 
-VERSION = "0.4"
+VERSION = "0.5"
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
 DATA = os.path.join(ROOT, "data")
@@ -457,7 +458,173 @@ def open_folder():
         raise ApiError(f"폴더를 열 수 없습니다: {e}")
 
 
+def workspace_equipment(key, allow_missing=False, factory_id=''):
+    if key is None:
+        return None
+    import asset_workspace
+    state = asset_workspace.request(DATA, "GET", None, factory_id=factory_id)
+    for item in state["assets"]:
+        if item["id"] == key:
+            return item
+    if not allow_missing:
+        raise ApiError("연결할 설비 자산을 찾을 수 없습니다.", 404)
+
+
 def api(method, path, query, body):
+    factory_id = query.get('factory', [''])[0]
+    if path in ('/api/assets/workspace', '/api/assets/preview', '/api/assets/factories'):
+        import asset_workspace
+        try:
+            if path.endswith('/preview') and method == 'POST' and isinstance(body, dict):
+                return asset_workspace.preview(body)
+            if path in ('/api/assets/workspace', '/api/assets/factories') and (
+                    method == 'GET' or method == 'POST' and isinstance(body, dict)):
+                with ST.lock:
+                    return asset_workspace.request(DATA, method, body,
+                                                   query.get('source', [None])[0], query.get('attachment', [None])[0],
+                                                   factory_id, directory=path.endswith('/factories'),
+                                                   assignment=query.get('assign', [None])[0],
+                                                   equipment=query.get('equipment', [None])[0])
+        except asset_workspace.WorkspaceConflict as e:
+            raise ApiError(str(e), 409) from e
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError, aas.AasError) as e:
+            raise ApiError(str(e)) from e
+        raise ApiError("잘못된 요청입니다.")
+    if path.startswith("/api/platform/"):
+        body = {} if body is None else body
+        if not isinstance(body, dict):
+            raise ApiError("요청 본문은 객체 형식이어야 합니다.")
+        key = query.get("id", [None])[0]
+        store = platform.Portfolio(DATA)
+        try:
+            with ST.lock:
+                if method == "GET" and path == "/api/platform/location" and not factory_id:
+                    owner = store.process(key) if query.get("kind") == ["process"] else store.asset(key)["process"]
+                    return {"factory_id": owner.get("factory_id", "")}
+                import asset_workspace
+                workspace = asset_workspace.request(DATA, "GET", None, factory_id=factory_id)
+                factory = workspace["factory"]
+                project_paths = {"/api/platform/process", "/api/platform/assets"}
+                draft_paths = {"/api/platform/asset", "/api/platform/import",
+                               "/api/platform/plan", "/api/platform/apply", "/api/platform/read"}
+                if path in project_paths:
+                    process = store.process(body.get("process_id") if path.endswith('/assets') else key)
+                elif path in draft_paths:
+                    record = store.asset(key)
+                    process = record["process"]
+                else:
+                    process = None
+                if process is not None and process.get("factory_id", "") != factory_id:
+                    raise ApiError("이 공장에서 프로젝트를 찾을 수 없습니다.", 404)
+                if method == "GET" and path == "/api/platform/processes":
+                    return store.summary(ST.raw, factory_id, workspace)
+                if method == "POST" and path == "/api/platform/connection":
+                    if not factory or not body.get("equipment_id"):
+                        raise ApiError("공장과 설비를 선택하세요.")
+                    equipment = workspace_equipment(body["equipment_id"], factory_id=factory_id)
+                    return store.factory_connection(factory, equipment)
+                if method == "POST" and path == "/api/platform/run":
+                    if not factory:
+                        raise ApiError("공장을 선택하세요.")
+                    jobs = body.get("jobs")
+                    ready = {asset["job"] for project in store.summary(ST.raw, factory_id, workspace)["processes"]
+                             for asset in project["assets"] if asset["config_matches"]}
+                    if not isinstance(jobs, list) or not jobs or any(
+                            not isinstance(job, str) or job not in ready for job in jobs):
+                        raise ApiError("이 공장에서 검토를 마친 수집 작업을 선택하세요.", 409)
+                    ST.run(body)
+                    return {"ok": True}
+                if method == "POST" and path == "/api/platform/stop":
+                    if not factory:
+                        raise ApiError("공장을 선택하세요.")
+                    active = {job["name"] for job in ST.status()["jobs"] if job["state"] == "running"}
+                    owned = {asset["job"] for project in store.summary(ST.raw, factory_id, workspace)["processes"]
+                             for asset in project["assets"] if asset["job"]}
+                    if not active or not active <= owned:
+                        raise ApiError("이 공장의 작업만 실행 중일 때 여기서 중지할 수 있습니다.", 409)
+                    ST.stop()
+                    return {"ok": True}
+                if method == "POST" and path == "/api/platform/processes":
+                    values = dict(body, customer=factory["company"], factory=factory["name"]) if factory else body
+                    return store.create_process(values, factory_id)
+                if method == "POST" and path == "/api/platform/assign":
+                    if factory:
+                        raise ApiError("미지정 프로젝트에서 공장을 지정하세요.")
+                    target = body.get("target_factory")
+                    if not isinstance(target, str) or not target:
+                        raise ApiError("지정할 공장을 선택하세요.")
+                    destination = asset_workspace.request(DATA, "GET", None, factory_id=target)
+                    return store.assign_process(key, body.get("revision"), destination["factory"], destination)
+                if method == "PUT" and path == "/api/platform/process":
+                    values = body.get("process", {})
+                    if factory and isinstance(values, dict):
+                        values = dict(values, customer=factory["company"], factory=factory["name"])
+                    return store.update_process(key, values, body.get("revision"))
+                if method == "POST" and path == "/api/platform/assets":
+                    equipment = workspace_equipment(body.get("equipment_id"), factory_id=factory_id)
+                    if factory and not equipment:
+                        raise ApiError("공장 자산에서 설비를 선택하세요.")
+                    return store.create_asset(body.get("process_id"), equipment["name"] if equipment else body.get("name"), equipment)
+                if method == "GET" and path == "/api/platform/asset":
+                    if record.get("equipment_id"):
+                        equipment = workspace_equipment(record["equipment_id"], allow_missing=True, factory_id=factory_id)
+                        record["equipment_missing"] = equipment is None
+                        if equipment:
+                            store.use_equipment_identity(record, equipment)
+                    return record
+                if method == "PUT" and path == "/api/platform/asset":
+                    equipment = workspace_equipment(record.get("equipment_id"), allow_missing=True, factory_id=factory_id)
+                    if record.get("equipment_id") and not equipment:
+                        raise ApiError("연결된 설비 자산을 찾을 수 없습니다. 공정 초안은 보관되어 있습니다.", 409)
+                    source_id = body.get("source_equipment_id")
+                    if source_id:
+                        workspace_equipment(source_id, factory_id=factory_id)
+                    elif source_id is not None and source_id != '':
+                        raise ApiError("읽을 장치를 선택하세요.")
+                    return store.save_asset(key, body.get("project"), body.get("revision"), equipment, source_id)
+                if method == "POST" and path == "/api/platform/import":
+                    if record.get("equipment_id"):
+                        raise ApiError("연결된 설비의 AASX는 설비 자산에서 가져오세요.")
+                    return store.import_asset(key, body)
+                if method == "POST" and path in ("/api/platform/plan", "/api/platform/apply", "/api/platform/read"):
+                    store.check_revision(record, body.get("revision"))
+                    if factory:
+                        if not record.get("source_equipment_id"):
+                            raise ApiError("설정 미리보기 전에 읽을 장치를 선택하세요.")
+                        workspace_equipment(record["source_equipment_id"], factory_id=factory_id)
+                    if record.get("equipment_id"):
+                        equipment = workspace_equipment(record["equipment_id"], factory_id=factory_id)
+                        store.use_equipment_identity(record, equipment)
+                    preview_basis = [ST.raw, record["project"]["asset"]] if record.get("equipment_id") else ST.raw
+                    config_sha = hashlib.sha256(json.dumps(preview_basis, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+                    scope = record.get("binding_scope", record["id"])
+                    plan = aas.config_plan(record["project"], ST.raw, scope=scope)
+                    if path == "/api/platform/read":
+                        if not all(ST.raw.get(section, {}).get(name) == spec
+                                   for section, specs in plan["additions"].items() for name, spec in specs.items()):
+                            raise ApiError("현재 초안과 적용된 설정이 일치해야 읽을 수 있습니다.", 409)
+                        tag = next((spec for value, spec in zip(record["project"]["tags"], plan["additions"]["tags"].values())
+                                    if value["name"] == body.get("tag")), None)
+                        if tag is None:
+                            raise ApiError("이 설비에서 읽을 값을 선택하세요.")
+                        return test_tag({"tag": tag})
+                    plan["config_revision"] = config_sha
+                    if path == "/api/platform/plan":
+                        return plan
+                    if ST.runner and ST.runner.running:
+                        raise ApiError("수집을 중지한 뒤 설정을 적용하세요.", 409)
+                    if not plan["can_apply"]:
+                        raise ApiError("이 설비의 설정이 이미 있습니다. 기존 장치/변수/작업 화면에서 확인하세요.", 409)
+                    if body.get("config_revision") != config_sha:
+                        raise ApiError("미리보기 이후 설정이 변경되었습니다. 다시 확인하세요.", 409)
+                    merged = copy.deepcopy(ST.raw)
+                    for section, values in plan["additions"].items():
+                        merged.setdefault(section, {}).update(values)
+                    ST.save(merged)
+                    ST.add_log("공정 프로젝트에서 수집 설정 추가: " + record["project"]["asset"]["name"])
+                    return {"ok": True, "summary": plan["summary"]}
+        except (ValueError, aas.AasError) as e:
+            raise ApiError(str(e)) from e
     if path.startswith("/api/aas/"):
         body = body or {}
         if not isinstance(body, dict):
@@ -472,6 +639,8 @@ def api(method, path, query, body):
                     return store.save(body.get("project"), body.get("revision"))
             if method == "POST" and path == "/api/aas/assess":
                 return aas.assess(body.get("project"))
+            if method == "POST" and path == "/api/aas/model":
+                return aas.environment(body.get("project"))
             if method == "POST" and path == "/api/aas/import":
                 return aas.inspect_upload(body.get("filename"), body.get("content"))
             if method == "POST" and path in ("/api/aas/plan", "/api/aas/apply"):
@@ -643,6 +812,18 @@ class Handler(BaseHTTPRequestHandler):
                                   {"Content-Disposition": 'attachment; filename="asset.aasx"'})
             except aas.AasError as e:
                 return self._json({"error": str(e)}, 400)
+        if path == "/api/platform/source" and method == "GET":
+            try:
+                with ST.lock:
+                    store = platform.Portfolio(DATA)
+                    key = query.get("id", [None])[0]
+                    if store.asset(key)["process"].get("factory_id", "") != query.get("factory", [""])[0]:
+                        raise aas.AasError("이 공장에서 원본 파일을 찾을 수 없습니다.")
+                    name, data = store.source(key)
+                return self._send(200, data, "application/octet-stream",
+                                  {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+            except (aas.AasError, OSError) as e:
+                return self._json({"error": str(e)}, 400)
         # 파일 다운로드
         m = re.match(r"^/api/files/([^/]+)/download$", path)
         if m and method == "GET":
@@ -681,7 +862,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global PASSWORD
+    global PASSWORD, DATA, OUT, BACKUP, CONFIG
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="PLC 데이터 수집기 웹 서버")
@@ -689,7 +870,17 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--password", help="접속 비밀번호 (다른 PC 접속을 허용할 때 필수 권장)")
     ap.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
+    ap.add_argument("--assets", action="store_true", help="설비 자산 편집기로 시작")
+    ap.add_argument("--data-dir", help="자산·AASX·수집 설정과 결과를 저장할 폴더 (기본: data/)")
     args = ap.parse_args()
+
+    if args.data_dir is not None:
+        if not args.data_dir.strip():
+            ap.error("--data-dir에 데이터 폴더를 지정하세요.")
+        DATA = os.path.realpath(args.data_dir)
+        OUT = os.path.join(DATA, "output")
+        BACKUP = os.path.join(DATA, "backups")
+        CONFIG = os.path.join(DATA, "config.json")
 
     PASSWORD = args.password
     ST.loopback = args.host in LOOPBACK
@@ -713,9 +904,12 @@ def main():
                  "이미 수집기가 실행 중이 아닌지 확인하세요. (실행 창이 여러 개 떠 있을 수 있습니다)")
     srv.daemon_threads = True
     url = f"http://{'127.0.0.1' if ST.loopback else args.host}:{port}"
+    if args.assets:
+        url += "/assets.html"
     print("=" * 56)
     print(f"  PLC 데이터 수집기 v{VERSION} 실행 중")
     print(f"  브라우저 주소창에 입력하세요:  {url}")
+    print(f"  데이터 폴더:  {DATA}")
     if port != args.port:
         print(f"  (포트 {args.port}가 사용 중이라 {port}번으로 열었습니다)")
     print("  종료: 이 창에서 Ctrl+C (창을 닫아도 종료됩니다)")

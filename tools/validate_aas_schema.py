@@ -51,7 +51,20 @@ def main():
     p["connection"]["protocol"] = "xgt"
     p["tags"][0]["address"] = "%DW100"
     validator.validate(aas.environment(p))
-    print("PASS: partial, Modbus TCP and XGT exports match " + schema["title"])
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tests'))
+    from test_aas_extensions import ExtendedPackageTests
+    validator.validate(aas.environment(ExtendedPackageTests().fixture()))
+    import asset_workspace as workspace
+    rack = workspace.make_asset("가상 랙", "랙")
+    cpu = workspace.make_asset("가상 CPU", "CPU")
+    cpu.update(parent=rack["id"], slot="01")
+    rack["maintenance"] = [dict(id=workspace.uid(), kind="문서", name="가상 매뉴얼", target=cpu["id"],
+                                attachment=dict(name="manual.txt", type="text/plain", content="ZGVtbw=="))]
+    state = dict(assets=[rack, cpu], links=[])
+    env = workspace.environment(state, rack["id"])
+    workspace.maintenance_models(state, env)
+    validator.validate(env)
+    print("PASS: partial, Modbus TCP, XGT, extended and maintenance exports match " + schema["title"])
     print("Schema blob: " + BLOB)
 
 

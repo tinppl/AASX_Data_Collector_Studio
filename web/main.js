@@ -4,28 +4,50 @@
   const { h, $, icon, btn, S, api, loadCfg, toast, openModal, fmtDur, JOB_LABEL, jobSummary, empty, panel } = PC;
 
   const ROUTES = [
-    ['', 'AASX 스튜디오', 'studio'], ['dashboard', '대시보드', 'dashboard'], ['devices', '장치', 'devices'], ['tags', '변수', 'tags'],
+    ['connections', '데이터 연결', 'connections'], ['collection', '수집 현황', 'collection'],
+    ['factories', '공장 홈', 'factories'], ['studio', '설비 자산', 'studio'], ['processes', '공정 프로젝트', 'portfolio'], ['dashboard', '대시보드', 'dashboard'], ['devices', '장치', 'devices'], ['tags', '변수', 'tags'],
     ['jobs', '수집 작업', 'jobs'], ['files', '결과 파일', 'files'], ['scan', '주소 탐색', 'scan'], ['faults', '장애 재현', 'faults']
   ];
   PC.statusListeners = new Set();
   let cleanup = null;
+  let routeEpoch = 0, currentHash = location.hash;
 
   // ---------- 라우터 ----------
-  function route() {
+  async function route() {
+    const epoch = ++routeEpoch;
+    if (!location.hash || location.hash === '#/') history.replaceState(history.state, '', '#/factories');
+    if (PC.beforeRoute) {
+      try { await PC.beforeRoute(); }
+      catch (e) {
+        if (epoch === routeEpoch) {
+          history.replaceState(null, '', currentHash || '#/');
+          toast('초안을 저장하지 못해 화면 이동을 멈췄습니다. 다시 저장한 후 이동하세요.', 'bad');
+        }
+        return;
+      }
+    }
+    if (epoch !== routeEpoch) return;
     if (cleanup) { cleanup(); cleanup = null; }
-    const id = location.hash.replace(/^#\/?/, '');
-    const r = ROUTES.find(x => x[0] === id) || ROUTES[0];
+    currentHash = location.hash;
+    const id = location.hash.replace(/^#\/?/, '').split('?')[0];
+    const legacyProcess = !id && new URLSearchParams(location.hash.split('?')[1]).has('process');
+    const r = ROUTES.find(x => x[0] === (legacyProcess ? 'processes' : id)) || ROUTES[2];
     const main = $('#main');
     main.replaceChildren();
-    try { cleanup = window.PAGES[r[2]](main) || null; }
+    $('#runbtn').hidden = Boolean(PC.factoryId());
+    $('#runpill').hidden = Boolean(PC.factoryId());
+    try { PC.factoryBar(main, r[0]); cleanup = window.PAGES[r[2]](main) || null; }
     catch (e) { main.append(panel(null, empty('화면을 표시하지 못했습니다', e.message))); console.error(e); }
     document.querySelectorAll('#nav a').forEach(a => {
+      if (a.dataset.id === 'factories') a.hidden = ['factories', 'studio', 'processes', 'connections', 'collection'].includes(r[0]);
       if (a.dataset.id === r[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    document.title = r[1] + ' · PLC Collector';
+    const tools = $('#collection-navigation');
+    tools.classList.toggle('current', Boolean(tools.querySelector('[aria-current]')));
+    document.title = r[1] + ' · AASX Studio';
   }
   PC.refresh = () => { const y = window.scrollY; route(); window.scrollTo(0, y); };
-  window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
 
   // ---------- 상단 실행 표시줄 ----------
   const elapsed = () => S.status ? S.status.elapsed + (S.status.running ? (Date.now() - S.statusAt) / 1000 : 0) : 0;
@@ -63,8 +85,8 @@
   });
 
   // ---------- 수집 시작 창 ----------
-  PC.openStart = function (pre) {
-    const jobs = Object.entries(S.cfg.jobs);
+  PC.openStart = function (pre, factory = '') {
+    const jobs = Object.entries(S.cfg.jobs).filter(([name]) => !factory || pre.includes(name));
     if (!jobs.length) { toast('먼저 수집 작업을 만드세요.', 'bad'); location.hash = '#/jobs'; return; }
     if (S.status && S.status.running) return toast('이미 수집 중입니다.');
     const sel = new Set(pre && pre.length ? pre : jobs.map(([n]) => n));
@@ -106,7 +128,8 @@
           let dur = durSel.value === 'custom' ? Number(custom.value) * 60 : Number(durSel.value);
           if (durSel.value === 'custom' && !(dur > 0)) return toast('수집 시간을 분 단위로 입력하세요.', 'bad');
           if (dur > 0) body.duration_s = dur;
-          try { await api('POST', '/api/run', body); m.close(); toast('수집을 시작했습니다.'); pollNow(); }
+          const endpoint = factory ? PC.factoryPath('/api/platform/run', factory) : '/api/run';
+          try { await api('POST', endpoint, body); m.close(); toast('수집을 시작했습니다.'); pollNow(); }
           catch (e) { toast(e.message, 'bad'); }
         } })]
     });
@@ -123,13 +146,28 @@
   setTheme(document.documentElement.dataset.theme || 'light');
 
   // ---------- 시작 ----------
-  $('#nav').append(...ROUTES.map(([id, label]) => h('a', { href: '#/' + id, 'data-id': id }, label)));
+  const navigationLink = ([id, label]) => h('a', { href: '#/' + id, 'data-id': id }, label);
+  const collectionLinks = h('div', null, ROUTES.slice(5).map(navigationLink));
+  const collectionNavigation = h('details', { id: 'collection-navigation' },
+    h('summary', null, '운영 도구'), collectionLinks);
+  collectionLinks.addEventListener('click', event => {
+    if (event.target.closest('a')) collectionNavigation.open = false;
+  });
+  document.addEventListener('click', event => {
+    if (!collectionNavigation.contains(event.target)) collectionNavigation.open = false;
+  });
+  collectionNavigation.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && collectionNavigation.open) {
+      collectionNavigation.open = false;
+      collectionNavigation.querySelector('summary').focus();
+    }
+  });
+  $('#nav').append(navigationLink(ROUTES[2]), collectionNavigation);
   renderRun();
   (async function init() {
     try { await loadCfg(); }
     catch (e) {
-      $('#main').append(panel(null, empty('설정을 불러오지 못했습니다', e.message, btn('다시 시도', { kind: 'primary', onclick: () => location.reload() }))));
-      return;
+      toast('수집 상태를 불러오지 못했습니다. ' + e.message, 'bad');
     }
     route();
     loop();
