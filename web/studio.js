@@ -81,7 +81,7 @@
       return h('div', { class: 'studio-field' }, h('label', { for: 'aas-' + key }, label), control, hint ? h('p', { class: 'studio-hint' }, hint) : null);
     }
     function go(next) {
-      step = next; rememberedStep = next; render();
+      history.replaceState({...history.state,studioStep:next},''); step = next; rememberedStep = next; render();
       body.querySelector('h2')?.focus();
     }
     function renderAside() {
@@ -209,10 +209,9 @@
         } }, h('option', { value: '' }, '아직 모름'),
         sourceId && !sources.some(item => item.id === sourceId)
           ? h('option', { value: sourceId, disabled: true }, '등록 장치를 다시 선택하세요') : null,
-        sources.map(item => h('option', { value: item.id },
-          [item.name, item.kind, item.fields.location || item.id.slice(-6)].join(' · '))));
+        PC.equipmentOptions(sources));
         body.append(title('02 / CONNECT', '어디에서 읽나요?', '이 설비의 값을 읽어오는 장치를 고르세요. 현장 확인 전에는 미지정으로 저장할 수 있습니다.'),
-          h('div', { class: 'studio-field' }, h('label', { for: 'aas-source' }, '읽을 장치'), control));
+          h('div', { class: 'studio-field' }, h('label', { for: 'aas-source' }, '읽을 장치'), PC.optionSearch(control,'장치 경로 · 형번 검색'), control));
         if (!sources.some(item => item.id === sourceId)) return;
       }
       if (!factory) body.append(title('02 / CONNECT', '데이터가 오는 경로를 정해요',
@@ -335,8 +334,12 @@
               h('h4', null, rec.product), h('p', null, rec.reason), h('ul', null, rec.verify.map(t => h('li', null, t))),
               h('a', { href: rec.source, target: '_blank', rel: 'noopener noreferrer', class: 'studio-link' }, '제조사 자료 확인 ↗')))),
           h('div', { class: 'studio-actions' },
-            h('div', null, h('strong', null, 'AASX 파일 만들기'), h('p', { class: 'studio-hint' }, data.can_export ? '고객·공장·공정 정보와 첨부·확장 정보도 함께 담습니다.' : '설비 기본 정보의 오류를 먼저 수정하세요.')),
-            btn('AASX 다운로드', { icon: 'download', kind: 'primary', disabled: !data.can_export, onclick: download })),
+            h('div', null, h('strong', null, 'AASX 파일 만들기'), h('p', { class: 'studio-hint' }, data.can_export ? '설비 정보 전달과 내부 연결 초안 백업을 구분해 선택하세요.' : '설비 기본 정보의 오류를 먼저 수정하세요.')),
+            h('div',null,
+              equipmentId ? h('a',{class:'btn primary',href:scoped('#/studio?equipment='+encodeURIComponent(equipmentId)+'&export=1'),onclick:e=>{PC.exportOrigin=e.currentTarget.hash;}},'AASX 내보내기') : null,
+              h('details',null,h('summary',null,'내부용 · 연결 초안 백업'),
+                h('p',null,'IP, 신호 주소, 고객 정보와 첨부를 포함한 초안 전체를 담습니다. 외부 전달 전에 확인하세요.'),
+                btn('연결 초안 다운로드 (AASX)', { disabled: !data.can_export, onclick: download })))),
           h('div', { class: 'studio-actions' },
             h('div', null, h('strong', null, '이 수집기에 설정 추가'), h('p', { class: 'studio-hint' }, data.can_apply ? '장치 1개와 신호·주기 작업을 미리 확인합니다.' : '통신 정보와 신호 매핑을 완료하면 사용할 수 있습니다.')),
             btn('적용 내용 미리보기', { icon: 'eye', disabled: !data.can_apply ||
@@ -469,7 +472,7 @@
         if (!active) return;
         project = doc.project; revision = doc.revision;
         equipmentId = doc.equipment_id;
-        if (equipmentId) step = factory ? 2 : 1;
+        if (equipmentId) step = history.state?.studioStep ?? (factory ? 2 : 1);
         sources = assetDirectory?.assets || []; sourceId = doc.source_equipment_id || '';
         processInfo = doc.process; sourceInfo = doc.source; renderContext();
         if (doc.equipment_missing) {

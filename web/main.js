@@ -39,9 +39,14 @@
     try { PC.factoryBar(main, r[0]); cleanup = window.PAGES[r[2]](main) || null; }
     catch (e) { main.append(panel(null, empty('화면을 표시하지 못했습니다', e.message))); console.error(e); }
     document.querySelectorAll('#nav a').forEach(a => {
-      if (a.dataset.id === 'factories') a.hidden = ['factories', 'studio', 'processes', 'connections', 'collection'].includes(r[0]);
+      if (a.dataset.id === 'factories') {
+        if (ROUTES.indexOf(r)<5) sessionStorage.setItem('homeFactory',PC.factoryId());
+        a.href = PC.factoryPath('#/factories',sessionStorage.getItem('homeFactory') || '');
+        a.hidden = !PC.factoryId() && r[0]==='factories';
+      }
       if (a.dataset.id === r[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
+    if (ROUTES.indexOf(r)>=5) main.prepend(h('p',{class:'scope-note'},'전체 수집기 · 다른 공장의 장치와 작업에도 변경 사항이 적용될 수 있습니다.'));
     const tools = $('#collection-navigation');
     tools.classList.toggle('current', Boolean(tools.querySelector('[aria-current]')));
     document.title = r[1] + ' · AASX Studio';
@@ -147,7 +152,7 @@
 
   // ---------- 시작 ----------
   const navigationLink = ([id, label]) => h('a', { href: '#/' + id, 'data-id': id }, label);
-  const collectionLinks = h('div', null, ROUTES.slice(5).map(navigationLink));
+  const collectionLinks = h('div', null, h('small',null,'전체 수집기'), ROUTES.slice(5,10).map(navigationLink), h('small',null,'고급 진단'), ROUTES.slice(10).map(navigationLink));
   const collectionNavigation = h('details', { id: 'collection-navigation' },
     h('summary', null, '운영 도구'), collectionLinks);
   collectionLinks.addEventListener('click', event => {

@@ -6,16 +6,41 @@
     factory ? path + (path.includes('?') ? '&' : '?') + 'factory=' + encodeURIComponent(factory) : path;
   PC.factoryLink = (text, href, kind = '') =>
     h('a', { class: 'btn ' + kind, href }, text);
-  PC.openFactoryConnection = async function (factory, equipment) {
+  PC.boardStates = new Map();
+  PC.measureName = value => !value.label || /^value_[a-f0-9-]{12,}$/i.test(value.label) ? '이름 미입력' : value.label;
+  PC.equipmentOptions = assets => {
+    const index = new Map(assets.map(a=>[a.id,a]));
+    return assets.map(a=>{
+      const parts=[a.name], seen=new Set([a.id]);
+      for(let p=index.get(a.parent);p&&!seen.has(p.id);p=index.get(p.parent)){
+        parts.unshift(p.name); seen.add(p.id);
+      }
+      return {a,path:parts.join(' › ')};
+    }).sort((x,y)=>x.path.localeCompare(y.path,'ko')).map(({a,path})=>
+      h('option',{value:a.id},[path,a.kind,a.fields?.model,a.fields?.location || a.id.slice(-6)].filter(Boolean).join(' · ')));
+  };
+  PC.optionSearch = (control,label) => {
+    const options=Array.from(control.options);
+    const result=h('small',{'aria-live':'polite'});
+    const input=h('input',{type:'search',placeholder:label,'aria-label':label,oninput:()=>{
+      const term=input.value.trim().toLowerCase(), selected=control.value;
+      const matches=options.filter(o=>o.value&&o.textContent.toLowerCase().includes(term));
+      control.replaceChildren(...options.filter(o=>!o.value||o.value===selected||matches.includes(o)));
+      control.value=selected;
+      result.textContent=term?'검색 결과 '+matches.length+'개'+(selected?' · 현재 선택 유지':''):'';
+    }});
+    return h('div',null,input,result);
+  };
+  PC.openFactoryConnection = async function (factory, equipment, suffix='') {
     const origin = location.hash;
     const result = await api('POST', PC.factoryPath('/api/platform/connection', factory), { equipment_id: equipment });
     if (location.hash !== origin) return;
     if (result.id) {
-      location.hash = PC.assetLink(result.id, factory);
+      location.hash = PC.assetLink(result.id, factory)+suffix;
       return;
     }
     const dialog = openModal({ title: '기존 연결 초안 선택', body: h('ul', { class: 'factory-list' },
-      result.choices.map(choice => h('li', null, h('a', { class: 'btn', href: PC.assetLink(choice.id, factory),
+      result.choices.map(choice => h('li', null, h('a', { class: 'btn', href: PC.assetLink(choice.id, factory)+suffix,
         onclick: () => dialog.close() }, choice.name + ' · 값 ' + choice.tags + '개')))) });
   };
 
@@ -27,7 +52,7 @@
     const bar = h('nav', { class: 'factory-bar', 'aria-label': '공장 작업 공간' });
     const scope = PC.factoryLink(factory ? '공장 전환' : '기업·공장 선택', '#/factories');
     bar.append(scope);
-    const links = factory ? [['factories', '공장 홈'], ['studio', '자산 대장'],
+    const links = factory ? [['studio', '자산 대장'],
       ['connections', '데이터 연결'], ['collection', '수집 현황']] :
       [['studio', '미지정 자산'], ['processes', '미지정 프로젝트']];
     const isDraft = route === 'studio' && new URLSearchParams(location.hash.split('?')[1]).has('asset');
@@ -37,6 +62,8 @@
       bar.append(link);
     }
     main.append(bar);
+    if(factory && new URLSearchParams(location.hash.split('?')[1]).has('fromBoard'))
+      main.append(PC.factoryLink('← 공정판으로 돌아가기', PC.factoryPath('#/studio?board=1',factory)));
     if (factory) api('GET', '/api/assets/factories').then(({ factories }) => {
       const selected = factories.find(item => item.id === factory);
       if (bar.isConnected) scope.textContent = selected ? selected.company + ' / ' + selected.name + ' · 전환' : '공장 다시 선택';
@@ -96,7 +123,7 @@
     function overview(title, items, href, empty, itemPath) {
       return h('section', null,
         h('div', { class: 'factory-head' }, h('h2', null, title + ' ' + items.length + '개'),
-          PC.factoryLink(title === '자산 대장' ? '자산 대장 열기' : '데이터 연결 열기', href)),
+          title==='자산 대장'?PC.factoryLink('공정판 보기',PC.factoryPath('#/studio?board=1',factory)):null, PC.factoryLink(title === '자산 대장' ? '자산 대장 열기' : '데이터 연결 열기', href)),
         items.length ? h('ul', { class: 'factory-list' },
           items.slice(0, 6).map(item => h('li', null, PC.factoryLink(item.name, itemPath(item))))) : h('p', { class: 'studio-hint' }, empty));
     }
@@ -200,13 +227,13 @@
           const visible = rows.filter(({ a, value, source }) =>
             (!filter.value || !a.config_matches) && [a.name, value.label, source].join(' ').toLowerCase().includes(key));
           list.replaceChildren(...visible.map(({ a, value, source, state }) =>
-            h('li', null, PC.factoryLink(value.label + ' · ' + a.name,
+            h('li', null, PC.factoryLink(PC.measureName(value) + ' · ' + a.name,
               PC.assetLink(a.id, factory) + '&value=' + encodeURIComponent(value.name)),
             h('p', { class: 'studio-hint' }, (source || '읽을 장치 미지정') + ' · ' + state))));
           if (!visible.length) list.append(h('li', null, rows.length ? '조건에 맞는 값이 없습니다.' : '등록된 측정값이 없습니다.'));
         }
         const chooser = h('select', { 'aria-label': '값을 추가할 설비' }, h('option', { value: '' }, '설비 선택'),
-          workspace.assets.map(a => h('option', { value: a.id }, a.name + ' · ' + a.kind)));
+          PC.equipmentOptions(workspace.assets));
         const open = btn('설비의 측정값 열기', { kind: 'primary', disabled: true, onclick: async () => {
           open.disabled = true;
           try { await PC.openFactoryConnection(factory, chooser.value); }
@@ -214,7 +241,7 @@
           finally { open.disabled = !chooser.value; }
         } });
         chooser.onchange = () => { open.disabled = !chooser.value; };
-        page.append(workspace.assets.length ? h('div', { class: 'factory-actions' }, chooser, open) :
+        page.append(workspace.assets.length ? h('div', { class: 'factory-actions' }, PC.optionSearch(chooser,'설비 경로 · 형번 검색'), chooser, open) :
           PC.factoryLink('첫 설비 등록', PC.factoryPath('#/studio?action=add', factory), 'primary'),
           h('div', { class: 'portfolio-toolbar' }, search, filter), list);
         render();

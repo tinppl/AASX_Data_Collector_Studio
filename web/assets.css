@@ -129,3 +129,17 @@
 .equipment #asset-actions div{left:0;right:auto}
 
 }
+
+.board-modes {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.board-layout {display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:20px;align-items:start;margin-top:16px}
+.board-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.board-node,.board-info {min-width:0;overflow-wrap:anywhere}
+.board-node>button {width:100%;text-align:left;white-space:normal;min-height:46px;overflow-wrap:anywhere}
+.equipment .board-node [aria-pressed=true],.equipment .board-modes [aria-current] {background:var(--green);color:white}
+.board-node summary {cursor:pointer;padding:10px 4px}
+.board-children,.board-node .board-grid {padding-left:14px}
+.board-groups>*+*,.board-children>*+* {margin-top:12px}
+.board-info {position:sticky;top:72px}
+#collection-navigation small {display:block;padding:8px 12px;color:#aec5d5}
+.scope-note {margin:0 0 16px}
+@media(max-width:760px){.board-layout{grid-template-columns:minmax(0,1fr)}.board-info{position:static;grid-row:1}}
