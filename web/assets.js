@@ -15,7 +15,7 @@ const roles = {
   '프레스':['슬라이드','구동부','이송기','금형 세트'], '주조라인':['보온로','주조기','냉각 유닛'],
   '확장 랙':['CPU','통신 모듈','전원','I/O'], '암':['그리퍼','센서'], '매거진':['공구'], '금형 세트':['상형','하형']
 };
-const machines = ['PLC','사출기','CNC','산업용 로봇','AGV·AMR','프레스','주조라인'];
+const machines = ['PLC','사출기','CNC','산업용 로봇','AGV·AMR','프레스','주조라인','생산라인'];
 const kinds = [...new Set([...machines,'탱크','펌프',...Object.keys(roles),...Object.values(roles).flat(),'네트워크 스위치','일반 자산'])];
 const roleFields={'PLC':['firmware'],'랙':['slots'],'확장 랙':['slots'],'CPU':['firmware','ports'],
   'I/O':['channels'],'통신 모듈':['ports','firmware'],'전원':['power'],'네트워크 스위치':['ports'],
@@ -271,7 +271,7 @@ function download(content,name,type='application/octet-stream') {
   const blob=new Blob([Uint8Array.from(atob(content),x=>x.charCodeAt(0))],{type});
   const url=URL.createObjectURL(blob), a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
-function addPanel(parent='', suggested='') {
+function addPanel(parent='', suggested='', onBoardSave=null) {
   const host=asset(parent), form=openPanel(host?'여기에 추가':'설비 등록');
   let saveButton;
   form.append(el('p',host?path(host):(db.factory?.name||'공장 미지정'),'muted'));
@@ -315,8 +315,9 @@ function addPanel(parent='', suggested='') {
   basic.append(roleGrid);
   const start=input('','선택 항목'), end=input('','선택 항목');
   const more=el('input'); more.type='checkbox';const keep=el('label',' 저장 후 계속 추가','check');keep.prepend(more);
-  if(host)form.append(field('추가 방법',mode));
-  if(host)form.append(section,field('이 자산과의 관계',relation),relationFields,optional,keep);
+  if(host&&!onBoardSave)form.append(field('추가 방법',mode));
+  if(host&&!onBoardSave)form.append(section,field('이 자산과의 관계',relation),relationFields,optional,keep);
+  else if(host)form.append(section,relationFields,optional);
   else form.append(section,optional);
   function results(){
     candidates.replaceChildren();
@@ -332,7 +333,7 @@ function addPanel(parent='', suggested='') {
     name.required=mode.value==='새로 등록';
     optional.hidden=mode.value==='기존 자산 선택';
     relationFields.replaceChildren();
-    if(relation.value==='장착'){
+    if(relation.value==='장착'&&!(onBoardSave&&window.isProcessLine(host))){
       relationFields.append(field('슬롯 또는 장착 위치',position));
       const slots=(host?.fields.slots||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean);
       if(slots.length){
@@ -365,7 +366,9 @@ function addPanel(parent='', suggested='') {
       for(const key of roleFields[type.value]||[])body.fields[key]=roleControls[key].value;
       if(linked)Object.assign(body,{related:parent,relation:relation.value,from:start.value,to:end.value});
     }
-    await commit(body,more.checked);
+    if(!onBoardSave)return commit(body,more.checked);
+    db=await api({...body,revision:db.revision});
+    if(active){$('drawer').close();onBoardSave(db.focus);PC.toast('자산을 등록했습니다.');}
   });
 }
 function edit(a,group,queue=null) {
@@ -445,14 +448,31 @@ function reviewMatches(status,key){
   if (key === 'decision') return status.decision;
   return key==='missing' ? status.basic.length || status.signal.length || status.decision : status[key].length;
 }
-function placement(a,replace=false) {
+function placement(a,replace=false,target,after) {
   const f=openPanel(replace?'구성품 교체':'장착 위치 변경');
-  const options=db.assets.filter(b=>b.id!==a.id && (!replace||!b.parent)).map(b=>[b.id,identify(b)]);
-  const parent=pick(replace?options:[['','독립 · 미배치'],...options],replace?undefined:a.parent);
-  const slot=input(a.slot);
+  const options=db.assets.filter(b=>{
+    if(replace) return b.id!==a.id && !b.parent;
+    for(let p=b;p;p=asset(p.parent)) if(p.id===a.id) return false;
+    return true;
+  }).map(b=>[b.id,identify(b)]);
+  const parent=pick(replace?options:[['','독립 · 미배치'],...options],replace?undefined:target??a.parent);
+  const slot=input(parent.value===a.parent?a.slot:'');
   f.append(el('p',path(a),'muted'),field(replace?'교체할 기존 자산':'상위 자산',parent));
-  if(!replace)f.append(field('슬롯 또는 위치',slot));
-  submit(f,replace?'교체':'위치 저장',()=>commit(replace?{op:'replace',id:a.id,replacement:parent.value}:{op:'place',id:a.id,parent:parent.value,slot:parent.value?slot.value:''}));
+  if(!replace){
+    const preview=el('p','','board-route');
+    const update=()=>preview.textContent=path(a)+' → '+(asset(parent.value)?path(asset(parent.value)):'독립 · 미배치')+
+      (parent.value&&slot.value?' · '+slot.value:'')+' / 직속 구성품 '+db.assets.filter(b=>b.parent===a.id).length+'개 함께 이동';
+    parent.onchange=()=>{slot.value=parent.value===a.parent?a.slot:'';update();};
+    slot.oninput=update;update();
+    f.append(field('슬롯 또는 위치',slot),preview);
+  }
+  submit(f,replace?'교체':'위치 저장',async()=>{
+    const payload=replace?{op:'replace',id:a.id,replacement:parent.value}:
+      {op:'place',id:a.id,parent:parent.value,slot:parent.value?slot.value:''};
+    if(!after)return commit(payload);
+    db=await api({...payload,revision:db.revision});
+    if(active){$('drawer').close();after();PC.toast('장착 위치를 저장했습니다.');}
+  });
 }
 function linkPanel(a,l){
   const f=openPanel(l.kind+' 편집'), start=input(l.start),end=input(l.end);
@@ -542,11 +562,25 @@ function processBoard(view,state){
     children.get(parent).push(a);
   }
   const roots=children.get('')||[], params=new URLSearchParams(location.hash.split('?')[1]);
+  const preferencesKey='plc-board-view:1:'+factoryId;
+  let preferences;
+  try{preferences=JSON.parse(localStorage.getItem(preferencesKey));}catch{}
+  state.root??=preferences?.root||'';
   if(params.has('root')||params.has('all')){
-    state.root=params.get('root')||'';state.id=state.root;state.y=0;state.query=query='';
+    state.root=params.get('root')||'';state.id='';state.y=0;state.query=query='';
+    state.fit=true;
     history.replaceState(history.state,'',inFactory('#/studio?board=1'));
   }
   if(!byId.has(state.root))state.root='';
+  state.mode ||= ['overview','structure','flow','measure','list'].includes(preferences?.mode)?preferences.mode:'overview';
+  state.layouts ||= new Map();
+  const validIds=ids=>Array.isArray(ids)?ids.filter(id=>byId.has(id)):[];
+  state.expanded ||= new Set(validIds(preferences?.expanded));
+  function savePreferences(){
+    try{localStorage.setItem(preferencesKey,JSON.stringify({root:state.root,mode:state.mode,
+      expanded:[...state.expanded]}));}
+    catch{}
+  }
   const q=input(query,'공장 전체에서 설비 · 센서 · 형번 검색');
   q.type='search';q.setAttribute('aria-label','공정판 검색');
   const scope=pick([['','공장 전체'],...roots.map(a=>[a.id,a.name])],state.root);
@@ -554,11 +588,223 @@ function processBoard(view,state){
   const groups=h('section',{class:'board-groups','aria-label':'설비 구성'});
   const info=h('section',{class:'panel board-info','aria-label':'선택한 설비'});
   const status=h('p',{class:'muted',role:'status'});
-  view.append(h('div',{class:'board-tools'},scope,q),status,h('div',{class:'board-layout'},groups,info));
-  let drafts=null,error='',activeValue=state.value,selectedButton=null;
+  const viewMode=pick([['overview','한눈에 보기'],['structure','설비 구성'],['flow','생산 흐름'],
+    ['measure','측정값 연결'],['list','목록으로 보기']],state.mode);
+  viewMode.setAttribute('aria-label','공정판 보기');
+  const flowButton=btn('흐름 연결',()=>startFlow());
+  const layout=h('div',{class:'board-layout pb-layout'},groups,info);
+  const results=h('div',{class:'pb-results'});
+  const editing=h('div',{class:'pb-editing',role:'status',hidden:true});
+  view.append(h('div',{class:'pb-toolbar'},scope,q,viewMode,flowButton),editing,results,status,layout);
+  let drafts=null,error='',activeValue=state.value,selectedButton=null,graph=null,selectedEdge=null;
+  let flowStart=null, linking=false, targetAction=null;
   const records=id=>(drafts||[]).filter(d=>d.equipment_id===id);
 
+  function markLinking(){
+    layout.classList.toggle('pb-connecting',linking);
+    for(const control of groups.querySelectorAll('[data-equipment]')){
+      control.classList.toggle('pb-origin',linking&&control.dataset.equipment===flowStart);
+    }
+  }
+  function stopFlow(){
+    linking=false;flowStart=null;targetAction=null;editing.hidden=true;flowButton.setAttribute('aria-pressed','false');
+    markLinking();
+  }
+  function startFlow(id=null){
+    if(linking && !id){stopFlow();return;}
+    linking=true;flowStart=id;targetAction=null;flowButton.setAttribute('aria-pressed','true');
+    editing.hidden=false;
+    editing.replaceChildren(el('strong',id?'출발 · '+path(byId.get(id)):'흐름 연결'),
+      el('span',id?'도착 설비를 선택하세요.':'출발 설비를 선택하세요.'),
+      btn('검색으로 선택',()=>{flowPanel(id);stopFlow();}),btn('취소',stopFlow));
+    markLinking();
+  }
+  function chooseTarget(label,action,origin=null){
+    stopFlow();linking=true;targetAction=action;flowStart=origin;
+    editing.hidden=false;
+    editing.replaceChildren(el('strong',label),el('span','캔버스 또는 검색 결과에서 대상을 선택하세요.'),btn('취소',stopFlow));
+    markLinking();
+    if(matchMedia('(max-width:880px)').matches)editing.scrollIntoView({block:'center'});
+  }
+  view.addEventListener('keydown',e=>{if(e.key==='Escape'&&linking)stopFlow();});
+
+  function selectGraph(id,{center=false, value=null}={}){
+    if(linking){
+      if(targetAction){if(targetAction(byId.get(id)))stopFlow();return;}
+      if(!flowStart){startFlow(id);return;}
+      if(flowStart===id){PC.toast('도착 설비는 출발 설비와 달라야 합니다.','bad');return;}
+      flowPanel(flowStart,id);stopFlow();return;
+    }
+    state.id=id;state.value=activeValue=value;selectedEdge=null;
+    if(center){
+      let p=byId.get(id);
+      while(p?.parent){state.expanded.add(p.parent);p=byId.get(p.parent);}
+      if(state.root&&p?.id!==state.root)state.root=p?.id||'';
+      state.center=id;draw();graph?.focus(id);
+    }else{
+      describe();
+      if(matchMedia('(max-width:880px)').matches)info.scrollIntoView({block:'nearest'});
+    }
+  }
+  function edgeSelect(edge){
+    selectedEdge=edge;
+    state.id=edge.kind==='read'?edge.values[0].d.equipment_id:edge.flow.from;
+    state.value=activeValue=edge.kind==='read'?edge.values[0].d.id+':'+edge.values[0].i:null;
+    describe();
+    info.querySelector('.pb-edge-detail')?.focus({preventScroll:true});
+  }
+  function addOnBoard(parent, point) {
+    const board=graph;
+    addPanel(parent?.id||'', '', id=>{
+      const added=asset(id);
+      if(!added)return;
+      const independentOutside=state.root&&!added.parent;
+      const placed=!query&&!independentOutside&&point&&(!added.parent||window.isProcessLine(parent));
+      if(placed)board?.place(id,point);
+      if(independentOutside)state.root='';
+      if(added.parent)state.expanded.add(added.parent);
+      state.query=query='';state.id=id;state.value=null;state.center=placed?null:id;
+      savePreferences();render();
+    });
+  }
+  function selectParent(a) {
+    chooseTarget(a.name+' · 새 상위 설비',b=>{
+      for(let p=b;p;p=byId.get(p.parent)){
+        if(p.id===a.id){PC.toast('자기 자신이나 하위 설비를 선택할 수 없습니다.','bad');return false;}
+      }
+      placement(a,false,b.id,()=>{state.expanded.add(b.id);state.id=a.id;render();});return true;
+    },a.id);
+  }
+  async function saveFlow(body,revision) {
+    db=await api({...body,revision});
+    if(!active)return;
+    if(body.from)state.id=body.from;
+    $('drawer').close();
+    render();
+    PC.toast(body.op==='remove-flow'?'생산 흐름을 해제했습니다.':'생산 흐름을 저장했습니다.');
+  }
+  async function removeFlow(flow) {
+    if(!await PC.confirmBox('이 생산 흐름을 해제할까요?',{title:'흐름 해제',ok:'해제'})||!layout.isConnected||saving)return;
+    saving=true;
+    try{await saveFlow({op:'remove-flow',flow:flow.id},db.revision);}
+    catch(error){PC.toast(error.message,'bad');}
+    finally{saving=false;}
+  }
+  async function changeReader({d,v,i},target) {
+    const destination=target?path(target):'미지정';
+    if(!await PC.confirmBox(PC.measureName(v)+' → '+destination+'. 이 값의 통신·주소·자료형·배율을 초기화합니다. '+
+      (d.tags>1?'이 값은 별도 초안으로 분리합니다. ':'')+'수집 설정에 반영하려면 초안을 다시 검토하세요.',
+      {title:target?'읽는 장치 변경':'읽는 장치 연결 해제',ok:target?'초안 저장':'연결 해제'})||!layout.isConnected||saving)return;
+    saving=true;
+    try{
+      const result=await PC.api('POST',inFactory('/api/platform/measurement?id='+encodeURIComponent(d.id)),
+        {revision:d.revision,index:i,source_id:target?.id||''});
+      state.id=d.equipment_id;state.value=activeValue=result.id+':0';
+      await load();
+      PC.toast(target?'초안 저장됨 · 읽기 설정을 다시 확인하세요.':'읽는 장치 연결을 해제했습니다.');
+    }catch(error){await load();PC.toast(error.message,'bad');}
+    finally{saving=false;}
+  }
+  function selectReader(measurement) {
+    const {d,v}=measurement;
+    chooseTarget(PC.measureName(v)+' · 읽는 장치',b=>{
+      if(!b||b.assetKind==='Type'||b.id===d.source_equipment_id){
+        PC.toast('다른 장치 인스턴스를 선택하세요.','bad');return false;
+      }
+      changeReader(measurement,b);return true;
+    },d.equipment_id);
+  }
+  function withMeasurement(values,title,action) {
+    if(values.length===1){action(values[0]);return;}
+    const form=openPanel(title);
+    const choice=pick(values.map(({d,v},i)=>[String(i),path(byId.get(d.equipment_id))+' · '+PC.measureName(v)]));
+    form.append(field('측정값',choice));
+    form.append(btn('선택',()=>{
+      $('drawer').close();action(values[Number(choice.value)]);
+    }));
+  }
+  function contextItems({asset:a,edge,point}) {
+    if(edge?.kind==='flow')return [
+      ['흐름 수정',()=>flowPanel(null,null,edge.flow)],['흐름 해제',()=>removeFlow(edge.flow)]
+    ];
+    if(edge?.kind==='read')return [
+      ['읽는 장치 변경',()=>withMeasurement(edge.values,'읽는 장치를 바꿀 측정값',selectReader)],
+      ['연결 해제',()=>withMeasurement(edge.values,'연결을 해제할 측정값',value=>changeReader(value,null))]
+    ];
+    if(!a)return [['설비 추가',()=>addOnBoard(null,point)]];
+    const line=window.isProcessLine(a);
+    const actions=[[line?'이 라인에 설비 추가':'하위 구성품 추가',()=>addOnBoard(a,point)]];
+    if(!line){
+      actions.push(['다음 공정 연결',()=>startFlow(a.id)],['상위 설비 연결',()=>selectParent(a)]);
+      const values=records(a.id).flatMap(d=>d.measurements.map((v,i)=>({d,v,i})));
+      if(values.length)actions.push(['읽는 장치 지정',()=>withMeasurement(values,'장치를 지정할 측정값',selectReader)]);
+    }
+    return actions;
+  }
+  function flowPanel(startId,endId,existing){
+    const form=openPanel(existing?'생산 흐름 편집':'생산 흐름 연결');
+    const choices=[['','설비 선택'],...db.assets.map(a=>[a.id,path(a)])];
+    const start=pick(choices,existing?.from||startId||'');
+    const end=pick(choices,existing?.to||endId||'');
+    const condition=input(existing?.condition||'','예 · 검사 불합격 시');
+    condition.maxLength=120;start.required=end.required=true;
+    const filterField=input('','설비 이름 · 형번으로 후보 찾기');
+    filterField.oninput=()=>{
+      const term=filterField.value.trim().toLowerCase();
+      for(const control of [start,end]) for(const option of control.options){
+        const a=byId.get(option.value);
+        option.hidden=Boolean(a&&option.value!==control.value&&term&&
+          !(option.text+' '+a.fields.model).toLowerCase().includes(term));
+      }
+    };
+    const revision=db.revision, preview=el('p','','board-route');
+    const allowance=input();allowance.type='checkbox';
+    const loop=field('재작업 등 되돌아오는 경로로 연결',allowance);
+    const refresh=()=>{
+      const a=byId.get(start.value), b=byId.get(end.value);
+      preview.textContent=(a?path(a):'출발 설비 선택')+' → '+(b?path(b):'도착 설비 선택')+
+        (condition.value.trim()?' · '+condition.value.trim():'');
+      const adjacency=new Map();
+      for(const f of db.flows||[]){
+        if(f.id===existing?.id)continue;
+        if(!adjacency.has(f.from))adjacency.set(f.from,[]);
+        adjacency.get(f.from).push(f.to);
+      }
+      const todo=b?[b.id]:[],visited=new Set();
+      while(todo.length){
+        const id=todo.pop();
+        if(visited.has(id))continue;
+        visited.add(id);
+        for(const to of adjacency.get(id)||[])todo.push(to);
+      }
+      loop.hidden=!a||a===b||!visited.has(a.id);
+      allowance.checked=false;
+    };
+    start.onchange=end.onchange=()=>{filterField.oninput();refresh();};
+    condition.oninput=refresh;
+    form.append(field('설비 검색',filterField),field('출발 설비',start),field('도착 설비',end),
+      field('분기 조건 · 선택',condition),preview,loop);
+    refresh();
+    const save=submit(form,'흐름 저장',async()=>{
+      if(!loop.hidden&&!allowance.checked)throw Error('되돌아오는 경로를 검토하고 허용 여부를 선택하세요.');
+      try{await saveFlow({op:'save-flow',flow:existing?.id,from:start.value,to:end.value,
+        condition:condition.value,allow_loop:!loop.hidden&&allowance.checked},revision);}
+      catch(e){
+        if(e.status===409&&!form.querySelector('.pb-reload')) form.append(btn('최신 공정판 다시 불러오기',async()=>{
+          try{db=await api();if(active){$('drawer').close();render();}}
+          catch(err){PC.toast(err.message,'bad');}
+        },'pb-reload'));
+        throw e;
+      }
+    });
+    if(existing){
+      const remove=btn('흐름 해제',()=>{if(!save.disabled)removeFlow(existing);});
+      form.append(remove);
+    }
+  }
+
   function highlight(source){
+    graph?.update(state.id,source,selectedEdge);
     for(const b of groups.querySelectorAll('[data-equipment]')){
       b.classList.toggle('board-source',b.dataset.equipment===source);
     }
@@ -566,9 +812,48 @@ function processBoard(view,state){
   function describe(){
     const a=byId.get(state.id);
     info.replaceChildren();highlight(null);
+    info.hidden=!a&&state.mode!=='list';
+    layout.classList.toggle('pb-inspecting',Boolean(a)||state.mode==='list');
     if(!a){info.append(el('h2','설비 정보'),el('p','설비를 선택하면 측정값과 읽는 장치가 표시됩니다.'));return;}
-    const back=btn('← 설비 구성',()=>{selectedButton?.focus();selectedButton?.scrollIntoView({block:'center'});},'board-back');
-    info.append(back,el('small',path(a)),el('h2',a.name));
+    const back=btn('← 설비 구성',()=>{
+      if(graph){groups.scrollIntoView({block:'start'});graph.focus(a.id);}
+      else{selectedButton?.focus();selectedButton?.scrollIntoView({block:'center'});}
+    },'board-back');
+    info.append(back,h('div',{class:'pb-info-top'},el('small',path(a)),btn('닫기',()=>{
+      const id=state.id;
+      state.id='';state.value=activeValue=null;selectedEdge=null;describe();graph?.focus(id);
+    })),el('h2',a.name));
+    if(selectedEdge){
+      const edge=selectedEdge;
+      const section=h('section',{class:'pb-edge-detail',tabindex:-1},el('h3',edge.kind==='flow'?'생산 흐름':'읽는 장치 · '+edge.label),
+        el('p',edge.kind==='flow'?path(byId.get(edge.flow.from))+' → '+path(byId.get(edge.flow.to)):
+          path(byId.get(edge.to))));
+      if(edge.kind==='flow')section.append(el('p',edge.flow.condition||'조건 없음'),btn('흐름 편집',()=>flowPanel(null,null,edge.flow)));
+      if(edge.kind==='read')for(const {d,v,i} of edge.values){
+        section.append(btn(PC.measureName(v)+' · '+path(byId.get(d.equipment_id)),()=>{
+          state.id=d.equipment_id;state.value=activeValue=d.id+':'+i;describe();
+          info.querySelector('[aria-pressed=true]')?.focus();
+        }));
+      }
+      info.append(section);
+    }
+    const usedBy=(drafts||[]).filter(d=>d.source_equipment_id===a.id&&d.measurements.length);
+    if(usedBy.length){
+      const usage=h('details',{open:true},h('summary',{},'이 장치에서 읽는 값 '+usedBy.reduce((n,d)=>n+d.measurements.length,0)+'개'));
+      for(const d of usedBy){
+        const owner=byId.get(d.equipment_id);
+        if(!owner)continue;
+        usage.append(btn(path(owner)+' · '+d.measurements.length+'개',()=>selectGraph(owner.id,{center:true,value:d.id+':0'})));
+      }
+      info.append(usage);
+    }
+    const attachedFlows=(db.flows||[]).filter(f=>f.from===a.id||f.to===a.id);
+    if(attachedFlows.length){
+      const flowList=h('details',null,h('summary',{},'생산 흐름 '+attachedFlows.length+'건'));
+      for(const f of attachedFlows)flowList.append(btn(byId.get(f.from).name+' → '+byId.get(f.to).name+
+        (f.condition?' · '+f.condition:''),()=>flowPanel(null,null,f)));
+      info.append(flowList);
+    }
     const detail=PC.factoryLink('설비 상세',assetHash(a.id)+'&fromBoard=1');
     detail.onclick=()=>state.y=scrollY;
     const values=records(a.id).flatMap(d=>d.measurements.map((v,i)=>({d,v,i})));
@@ -599,27 +884,19 @@ function processBoard(view,state){
         const list=db.assets.filter(b=>b.assetKind!=='Type').filter(b=>term?(path(b)+' '+identify(b)+' '+b.fields.model).toLowerCase().includes(term):/PLC|CPU|I\/O|통신 모듈/i.test(b.kind)||b.id===source?.id);
         targets.replaceChildren();
         for(const b of list){
-          const target=btn(path(b)+(source?.id===b.id?' · 현재 장치':''),()=>move(b));
+          const target=btn(path(b)+(source?.id===b.id?' · 현재 장치':''),()=>changeReader(chosen,b));
           target.disabled=b.id===source?.id;
           target.ondragover=e=>{if(!target.disabled){e.preventDefault();target.classList.add('drop-ready');}};
           target.ondragleave=()=>target.classList.remove('drop-ready');
           target.ondrop=e=>{e.preventDefault();target.classList.remove('drop-ready');
-            if(!target.disabled&&e.dataTransfer.getData('application/x-studio-value')===d.id+':'+i)move(b);};
+            if(!target.disabled&&e.dataTransfer.getData('application/x-studio-value')===d.id+':'+i)changeReader(chosen,b);};
           targets.append(target);
         }
         if(!list.length)targets.append(el('p','장치 이름으로 공장 전체에서 찾아보세요.'));
       }
-      async function move(b){
-        if(!await PC.confirmBox(PC.measureName(v)+' → '+path(b)+'. 이 값의 통신·주소·자료형·배율을 초기화합니다. '+(d.tags>1?'별도 초안으로 분리합니다. 기존 작업에서 이 값을 빼려면 원래 초안도 다시 검토·적용하세요. ':'')+'실행 중인 설정은 그대로입니다.',{title:'읽는 장치 변경',ok:'초안 저장'}))return;
-        if(!edit.isConnected)return;
-        try{
-          const result=await PC.api('POST',inFactory('/api/platform/measurement?id='+encodeURIComponent(d.id)),{revision:d.revision,index:i,source_id:b.id});
-          state.value=activeValue=result.id+':0';await load();
-          PC.toast('초안 저장됨 · 읽기 설정을 다시 확인하세요.');
-        }catch(e){PC.toast(e.message,'bad');}
-      }
       find.oninput=showTargets;showTargets();
-      edit.append(el('p','값을 아래 장치로 끌거나 장치 이름을 누르세요. 다른 장치는 검색하세요.'),value,find,targets);
+      const mapTarget=btn('공정판에서 장치 선택',()=>selectReader(chosen));
+      edit.append(mapTarget,el('p','값을 아래 장치로 끌거나 장치 이름을 누르세요.'),value,find,targets);
       info.append(edit);
     }
     const open=btn(chosen?'읽기 설정':drafts?'첫 값 추가':'데이터 연결',async()=>{
@@ -629,21 +906,45 @@ function processBoard(view,state){
         else await PC.openFactoryConnection(factoryId,a.id,'&fromBoard=1');
       }catch(e){PC.toast(e.message,'bad');}finally{open.disabled=false;}
     },'primary');
-    info.append(h('div',{class:'board-modes'},detail,open));
+    info.append(h('div',{class:'board-modes'},detail,open,
+      btn('상위 설비 변경',()=>placement(a,false,undefined,()=>{state.id=a.id;render();})),
+      btn('공정판에서 상위 선택',()=>selectParent(a)),btn('다음 공정 연결',()=>startFlow(a.id))));
   }
   function draw(){
     const term=query.trim().toLowerCase(), visible=new Set();
-    let count=0;
+    const hits=[];
     if(term)for(const a of db.assets){
       if(![a.name,a.kind,a.fields.model,a.fields.serial,a.id].join(' ').toLowerCase().includes(term))continue;
-      count++;let current=a;
+      hits.push(a);let current=a;
       while(current&&!visible.has(current.id)){visible.add(current.id);current=byId.get(current.parent);}
     }
     const shown=a=>!term||visible.has(a.id);
+    results.replaceChildren();
+    if(term&&hits.length)for(const a of hits.slice(0,50))results.append(btn(path(a),()=>selectGraph(a.id,{center:true})));
+    results.hidden=!term||!hits.length;
+    scope.value=term?'':state.root;
+    state.rootName=byId.get(state.root)?.name||'';
+    status.replaceChildren(term?'공장 전체 검색 · '+hits.length+'개 일치':
+      (error||(!drafts?'측정값 연결을 불러오는 중…':'카드와 라인 제목을 끌어 배치하고, 우클릭 또는 ⋯로 작업을 선택하세요.')));
+    if(error)status.append(' ',btn('다시 불러오기',load));
+    if(state.mode!=='list'){
+      const center=state.center;
+      graph=window.ProcessBoardGraph(groups,{assets:db.assets,flows:db.flows||[],drafts,state,mode:state.mode,
+        matches:term?visible:null,factory:factoryId,center,fit:state.fit,path,
+        select:selectGraph,edgeSelect,contextItems,collapse(a,closed){
+          if(closed)state.expanded.delete(a.id);
+          else state.expanded.add(a.id);
+          savePreferences();draw();graph?.focus(a.id);
+        }});
+      state.center=null;state.fit=false;
+      markLinking();describe();return;
+    }
+    graph=null;
     selectedButton=null;
     function node(a,major=false){
       const box=h('div',{class:'board-node'+(major?' branch-root':'')});
       const select=btn('',()=>{
+        if(linking){selectGraph(a.id);return;}
         state.id=a.id;state.value=activeValue=null;
         selectedButton?.setAttribute('aria-pressed','false');selectedButton=select;
         select.setAttribute('aria-pressed','true');describe();
@@ -673,23 +974,32 @@ function processBoard(view,state){
     state.rootName=byId.get(state.root)?.name||'';
     const list=roots.filter(a=>term?shown(a):!state.root||state.root===a.id);
     groups.replaceChildren();
-    for(const a of list.filter(a=>a.kind.endsWith('라인')))groups.append(node(a,true));
-    const other=list.filter(a=>!a.kind.endsWith('라인'));
+    for(const a of list.filter(window.isProcessLine))groups.append(node(a,true));
+    const other=list.filter(a=>!window.isProcessLine(a));
     if(other.length)groups.append(el('h3','독립 설비와 자산'),h('div',{class:'board-grid'},other.map(a=>node(a))));
-    status.textContent=term?'공장 전체 검색 · '+count+'개 일치':'설비 이름을 눌러 정보를 보고, 아래 항목을 펼쳐 구성을 확인하세요.';
     if(!list.length)groups.append(el('p',term?'검색 결과가 없습니다.':'설비를 등록하거나 AASX를 가져오세요.'));
-    describe();
+    markLinking();describe();
   }
-  scope.onchange=()=>{state.root=scope.value;state.id=scope.value;state.query=query=q.value='';state.y=0;draw();};
+  scope.onchange=()=>{
+    stopFlow();selectedEdge=null;state.root=scope.value;state.id='';state.query=query=q.value='';state.y=0;
+    savePreferences();draw();
+  };
+  viewMode.onchange=()=>{selectedEdge=null;state.mode=viewMode.value;savePreferences();draw();};
   q.oninput=()=>{
-    if(!query)state.beforeSearch=state.id;
-    state.query=query=q.value;state.id=query?'':state.beforeSearch;state.y=0;draw();
+    if(!query){state.beforeSearch=state.id;state.beforeSearchRoot=state.root;}
+    selectedEdge=null;state.query=query=q.value;
+    if(!linking){
+      state.id=query?'':state.beforeSearch;
+      if(!query)state.root=state.beforeSearchRoot||'';
+    }
+    state.y=0;draw();
   };
   async function load(){
-    try{drafts=(await PC.api('GET',inFactory('/api/platform/processes'))).processes.flatMap(p=>p.assets);}
+    try{drafts=(await PC.api('GET',inFactory('/api/platform/processes'))).processes.flatMap(p=>p.assets);error='';selectedEdge=null;}
     catch(e){drafts=null;error='연결 조회 실패 · '+e.message;}
     if(info.isConnected)draw();
   }
+  $('add').onclick=()=>addOnBoard(null,null);
   draw();load().then(()=>{if(state.y&&groups.isConnected)scrollTo(0,state.y);});
 }
 function list(view) {
@@ -830,7 +1140,8 @@ function deletePanel(a){
   }
   const children=db.assets.filter(x=>x.parent===a.id).length;
   const links=db.links.filter(l=>l.a===a.id||l.b===a.id).length;
-  form.append(el('strong',path(a)),el('p','이 자산과 변경 이력을 삭제합니다. 직속 구성품 '+children+'개는 독립 자산으로 보관하고 연결 '+links+'건을 해제합니다. 다른 자산이 쓰지 않는 이 자산의 원본 파일도 삭제됩니다.'),
+  const flows=(db.flows||[]).filter(l=>l.from===a.id||l.to===a.id).length;
+  form.append(el('strong',path(a)),el('p','이 자산과 변경 이력을 삭제합니다. 직속 구성품 '+children+'개는 독립 자산으로 보관하고 연결 '+links+'건과 생산 흐름 '+flows+'건을 해제합니다. 다른 자산이 쓰지 않는 이 자산의 원본 파일도 삭제됩니다.'),
     btn('취소',()=>$('drawer').close()));
   const confirmDelete=submit(form,'자산 삭제 확정',async()=>{
     try{db=await api({op:'delete',id:a.id,revision:db.revision});}

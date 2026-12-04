@@ -19,6 +19,44 @@ class AssetWorkspaceTests(unittest.TestCase):
         self.state = workspace.request(self.temp.name, 'POST', dict(op=op, revision=self.state['revision'], **args))
         return self.state['focus']
 
+    def test_production_flow_crud_loop_review_and_asset_deletion(self):
+        start = self.change('create', name='가열기', kind='설비')
+        end = self.change('create', name='검사기', kind='설비')
+        self.change('save-flow', **{'from': start, 'to': end}, condition='검사')
+        first, = self.state['flows']
+        stale = self.state['revision'] - 1
+        with self.assertRaises(workspace.WorkspaceConflict):
+            workspace.request(self.temp.name, 'POST', dict(op='remove-flow', flow=first['id'], revision=stale))
+        with self.assertRaises(ValueError):
+            self.change('save-flow', **{'from': start, 'to': end}, condition=' 검사 ')
+        with self.assertRaises(ValueError):
+            self.change('save-flow', **{'from': end, 'to': start})
+        self.change('save-flow', **{'from': end, 'to': start}, allow_loop=True, condition='재작업')
+        reverse = self.state['flows'][1]
+        self.change('save-flow', flow=reverse['id'], **{'from': end, 'to': start},
+                    allow_loop=True, condition='재검사')
+        self.assertEqual(self.state['flows'][1]['condition'], '재검사')
+        self.change('remove-flow', flow=first['id'])
+        self.assertEqual(len(self.state['flows']), 1)
+        self.change('delete', id=end)
+        self.assertEqual(self.state['flows'], [])
+
+    def test_production_flows_require_local_equipment_and_stay_out_of_aas(self):
+        start = self.change('create', name='가열기', kind='설비')
+        end = self.change('create', name='검사기', kind='설비')
+        self.change('save-flow', **{'from': start, 'to': end}, condition='가상 분기 조건')
+        env = workspace.environment(self.state, start, connections=True)
+        self.assertNotIn('가상 분기 조건', json.dumps(env, ensure_ascii=False))
+        factory = workspace.request(self.temp.name, 'POST', dict(
+            op='create-factory', company='가상 기업', name='가상 공장',
+            revision=self.state['revision']), directory=True)['focus']
+        state = workspace.request(self.temp.name, 'GET', {}, factory_id=factory)
+        self.assertEqual(state['flows'], [])
+        with self.assertRaises(ValueError):
+            workspace.request(self.temp.name, 'POST', {
+                'op': 'save-flow', 'from': start, 'to': end, 'revision': state['revision']
+            }, factory_id=factory)
+
     def test_handover_keeps_old_cpu_evidence_and_attachment(self):
         rack = self.change('create', name='가상 랙', kind='랙')
         old = self.change('create', name='이전 CPU', kind='CPU', parent=rack, slot='01')

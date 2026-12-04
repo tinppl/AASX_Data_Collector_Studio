@@ -185,6 +185,14 @@ class PlatformApiTests(unittest.TestCase):
         self.assertEqual(restored["project"]["asset"]["asset_id"], tank)
         self.assertEqual(restored["project"]["tags"][0]["label"], "온도")
         self.assertFalse(aas.assess(saved["project"])["can_apply"])
+        with self.assertRaises(server.ApiError):
+            scoped("POST", "measurement", a, dict(revision=restored["revision"], index=0), draft["id"])
+        disconnected = scoped("POST", "measurement", a, dict(
+            revision=restored["revision"], index=0, source_id=""), draft["id"])
+        self.assertEqual(disconnected["id"], draft["id"])
+        detached = scoped("GET", "asset", a, key=draft["id"])
+        self.assertEqual(detached["source_equipment_id"], "")
+        self.assertEqual(detached["project"]["tags"][0]["label"], "온도")
         workspace = assets("GET", "workspace", factory=a)
         with self.assertRaises(server.ApiError):
             assets("POST", "workspace", dict(op="export", id=foreign, revision=workspace["revision"]), factory=a)

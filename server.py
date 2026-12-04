@@ -519,13 +519,15 @@ def api(method, path, query, body):
                 if method == "GET" and path == "/api/platform/processes":
                     return store.summary(ST.raw, factory_id, workspace)
                 if method == "POST" and path == "/api/platform/measurement":
-                    if not factory or not record.get("equipment_id") or not body.get("source_id"):
+                    source_id = body.get("source_id")
+                    if not factory or not record.get("equipment_id") or not isinstance(source_id, str):
                         raise ApiError("공장과 장치를 선택하세요.")
                     workspace_equipment(record["equipment_id"], factory_id=factory_id)
-                    source = workspace_equipment(body["source_id"], factory_id=factory_id)
-                    if source.get("assetKind") == "Type":
-                        raise ApiError("설치된 장치를 선택하세요.")
-                    return store.move_measurement(key, body.get("revision"), body.get("index"), source["id"])
+                    if source_id:
+                        source = workspace_equipment(source_id, factory_id=factory_id)
+                        if source.get("assetKind") == "Type":
+                            raise ApiError("설치된 장치를 선택하세요.")
+                    return store.move_measurement(key, body.get("revision"), body.get("index"), source_id)
                 if method == "POST" and path == "/api/platform/connection":
                     if not factory or not body.get("equipment_id"):
                         raise ApiError("공장과 설비를 선택하세요.")

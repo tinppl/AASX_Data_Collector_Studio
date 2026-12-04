@@ -393,6 +393,8 @@ def update(state, body, db, import_info=None):
                 record(state, asset(state, peer), item['name'] + ' 삭제 · ' + link['kind'] + ' 해제')
                 state['links'].remove(link)
         state['assets'].remove(item)
+        if 'flows' in state:
+            state['flows'] = [flow for flow in state['flows'] if item['id'] not in (flow['from'], flow['to'])]
         state['history'] = [h for h in state['history'] if h['asset'] != item['id']]
         for sha in item['sources']:
             if not any(sha in a['sources'] for a in state['assets']):
@@ -487,6 +489,8 @@ def in_factory(state, factory_id):
     ids = {item['id'] for item in assets}
     return dict(assets=assets, links=[link for link in state['links']
                                      if link['a'] in ids and link['b'] in ids],
+                flows=[flow for flow in state.get('flows', [])
+                       if flow['from'] in ids and flow['to'] in ids],
                 history=[entry for entry in state['history'] if entry['asset'] in ids])
 
 
@@ -531,6 +535,7 @@ def assignment_group(state, root):
     active = {item['id'] for item in state['assets']}
     pairs = [(item['id'], item['parent']) for item in state['assets'] if item['parent']]
     pairs.extend((link['a'], link['b']) for link in state['links'])
+    pairs.extend((flow['from'], flow['to']) for flow in state.get('flows', []))
     pairs.extend((item['id'], entry['target']) for item in state['assets']
                  for entry in item.get('maintenance', []) if entry.get('target') in active)
     size = 0
@@ -545,8 +550,54 @@ def assignment_group(state, root):
     return members
 
 
+def change_flow(state, view, body):
+    flows = state.setdefault('flows', [])
+    key = body.get('flow')
+    existing = next((flow for flow in view['flows'] if flow['id'] == key), None)
+    if key and not existing:
+        raise ValueError('이 공정판에서 흐름을 다시 선택하세요.')
+    if body['op'] == 'remove-flow':
+        if not existing:
+            raise ValueError('해제할 흐름을 선택하세요.')
+        flows.remove(existing)
+        return existing['from']
+    start = asset(view, body.get('from'))
+    end = asset(view, body.get('to'))
+    condition = body.get('condition', '')
+    if not isinstance(condition, str) or len(condition) > 120:
+        raise ValueError('분기 조건은 120자 이내로 입력하세요.')
+    condition = condition.strip()
+    if start['id'] == end['id'] or any(
+        item is not existing and (item['from'], item['to'], item['condition'].casefold()) ==
+        (start['id'], end['id'], condition.casefold()) for item in view['flows']
+    ):
+        raise ValueError('같은 설비 또는 동일한 경로와 조건을 연결할 수 없습니다.')
+    # Reachability includes all branches. An explicitly reviewed loop is allowed.
+    adjacency = {}
+    for item in view['flows']:
+        if item is not existing:
+            adjacency.setdefault(item['from'], []).append(item['to'])
+    todo, seen = [end['id']], set()
+    while todo:
+        current = todo.pop()
+        if current == start['id'] and body.get('allow_loop') is not True:
+            raise ValueError('되돌아오는 경로입니다. 흐름을 검토하고 순환을 허용하세요.')
+        if current not in seen:
+            seen.add(current)
+            todo.extend(adjacency.get(current, []))
+    if existing is None:
+        if len(view['flows']) >= 2000:
+            raise ValueError('공장당 생산 흐름은 2,000건까지 등록할 수 있습니다.')
+        existing = dict(id=uid())
+        flows.append(existing)
+    existing.update({'from': start['id'], 'to': end['id'], 'condition': condition})
+    return start['id']
+
+
 def change_assets(state, view, body, db, factory_id):
     op = body.get('op')
+    if op in ('save-flow', 'remove-flow'):
+        return change_flow(state, view, body)
     for key in ('id', 'parent', 'related', 'replacement', 'other', 'target'):
         if body.get(key) and (key != 'target' or op == 'maintenance'):
             # An old maintenance record may reference a deleted asset.
