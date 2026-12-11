@@ -48,4 +48,166 @@
 .selected-path:not(:empty){display:block;overflow-wrap:anywhere;white-space:normal;margin-top:6px}
 .factory-actions>div:has(.selected-path){flex:1 1 240px}
 .factory-actions:has(.selected-path){align-items:flex-start}
+/* Factory directory polish, informed by unslop by Damir Sokolovsky
+   (https://github.com/heydamir/unslop), CC BY 4.0. Scoped to the chooser. */
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) {
+  --bg: #f5f6f6;
+  --ink2: #505c65;
+  --line: #d8dddf;
+}
+:root[data-theme="dark"] body:has(:is(.factory-page, .equipment, .studio-factory-connection)) {
+  --bg: #14181b;
+  --panel: #1c2226;
+  --ink2: #b0bac2;
+  --line: #394249;
+}
+#main:has(.factory-directory) { padding: 0 32px 64px; }
+.factory-directory { padding: 48px 0; }
+.factory-directory .factory-head { gap: 24px; margin-bottom: 32px; }
+.factory-directory .factory-head h1 {
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0;
+  word-break: keep-all;
+}
+.factory-directory .studio-hint { font-size: 14px; line-height: 1.6; margin-top: 8px; color: var(--ink2); }
+.factory-directory .btn {
+  font-size: 14px;
+  font-weight: 500;
+  padding: 12px 16px;
+  height: auto;
+  border-radius: 8px;
+}
+.factory-directory input[type="search"] {
+  width: min(100%, 480px);
+  padding: 12px 16px;
+  min-height: 48px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.factory-directory input::placeholder { color: var(--ink2); opacity: 1; }
+.factory-directory .factory-list {
+  margin: 24px 0 32px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.factory-directory .factory-list li { padding: 0; }
+.factory-directory .factory-list li:last-child { border-bottom: 0; }
+.factory-directory .factory-list li:has(a):first-child a { border-radius: 11px 11px 0 0; }
+.factory-directory .factory-list li:has(a):last-child a { border-radius: 0 0 11px 11px; }
+.factory-directory .factory-list li:only-child a { border-radius: 11px; }
+.factory-directory .factory-list a {
+  display: flex;
+  gap: 16px;
+  min-height: 64px;
+  padding: 16px 20px;
+  border: 0;
+  background: transparent;
+  line-height: 1.6;
+  text-align: left;
+}
+.factory-directory .factory-list a::after {
+  content: "";
+  flex: 0 0 8px;
+  height: 8px;
+  margin-left: auto;
+  border-top: 1.5px solid var(--ink2);
+  border-right: 1.5px solid var(--ink2);
+  transform: rotate(45deg);
+}
+.factory-directory .factory-list a:hover { background: var(--head); }
+.factory-directory .factory-list a:focus-visible { outline: 2px solid var(--studio-teal); outline-offset: -4px; }
+.factory-directory .factory-list li:not(:has(a)) { padding: 20px; color: var(--ink2); font-size: 14px; }
+.factory-directory .factory-actions { gap: 8px 24px; }
+.factory-directory .factory-actions .btn {
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  border-radius: 4px;
+}
+.factory-directory .factory-actions .btn:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail { min-height: 64px; height: auto; gap: 24px; padding: 12px 32px; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .brand { font-size: 16px; font-weight: 500; gap: 8px; letter-spacing: 0; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .brand span { display: inline; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail #nav { order: 0; width: auto; height: 40px; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail .btn { min-height: 36px; border-radius: 8px; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail .btn.go { background: #29353e; border-color: #52616c; color: var(--rail-ink); font-weight: 500; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail .btn.go:hover { background: #3a4852; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) :is(.btn, input) { transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .dialog { border-radius: 16px; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .dialog-head h2 { font-size: 20px; font-weight: 500; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-field { font-size: 14px; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-field label { display: grid; gap: 8px; }
+body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-field input { width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px; }
+@media (max-width: 760px) {
+  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px 8px; }
+  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .brand { font-size: 14px; }
+  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail-end { grid-column: 2; grid-row: 1; }
+  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail #nav { grid-column: 1 / -1; grid-row: 2; height: 32px; }
+  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) #collection-navigation summary { padding: 0; }
+  #main:has(.factory-directory) { padding: 0 16px 48px; }
+  .factory-directory { padding: 32px 0; }
+  .factory-directory .factory-head { align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+  .factory-directory .factory-list a { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) :is(.btn, input) { transition: none; }
+}
+/* Factory overview and board navigation use the same restrained hierarchy. */
+#main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) { padding: 0 32px 64px; }
+.factory-home { padding: 32px 0; }
+.factory-home .factory-head { gap: 16px; margin-bottom: 24px; }
+.factory-home h1 { font-size: clamp(24px, 3vw, 32px); font-weight: 500; line-height: 1.4; letter-spacing: 0; }
+.factory-home h2 { font-size: 20px; font-weight: 500; line-height: 1.5; }
+.factory-home .studio-hint { font-size: 14px; color: var(--ink2); margin-top: 8px; }
+.factory-home .btn { height: auto; padding: 12px 16px; font-size: 14px; font-weight: 500; border-radius: 8px; }
+.factory-home .factory-overview { gap: 32px; margin-top: 32px; }
+.factory-home .factory-list { margin: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.factory-home .factory-list li { padding: 0; }
+.factory-home .factory-list li:last-child { border-bottom: 0; }
+.factory-home .factory-list .overview-row { gap: 4px 16px; min-height: 80px; padding: 16px 20px; border-radius: 0; background: transparent; }
+.factory-home .factory-list li:first-child a { border-radius: 11px 11px 0 0; }
+.factory-home .factory-list li:last-child a { border-radius: 0 0 11px 11px; }
+.factory-home .overview-row strong { font-size: 14px; font-weight: 500; }
+.factory-home .overview-row small { font-size: 13px; }
+.factory-home .overview-row:hover { background: var(--head); }
+.factory-home .overview-row:focus-visible { outline: 2px solid var(--studio-teal); outline-offset: -4px; }
+#main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) .factory-bar { gap: 8px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+#main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) .factory-bar .btn { font-size: 14px; font-weight: 500; border-radius: 8px; padding: 8px 12px; background: transparent; border-color: transparent; }
+#main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) .factory-bar [aria-current] { background: var(--panel); color: var(--ink); border-color: var(--line); box-shadow: inset 0 -2px var(--studio-teal); }
+#main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) .factory-bar .btn:hover { background: var(--head); }
+@media(max-width:760px) {
+  #main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) { padding: 0 16px 48px; }
+  .factory-home { padding: 24px 0; }
+  .factory-home .factory-overview { gap: 32px; }
+  .factory-home .factory-list .overview-row { align-items: flex-start; flex-direction: column; padding: 16px; }
+}
+.factory-work { padding: 32px 0; font-size: 14px; }
+.factory-work h1 { font-size: clamp(24px,3vw,32px); font-weight: 500; line-height: 1.4; margin-bottom: 24px; }
+.factory-work .btn { min-height: 44px; height: auto; padding: 12px 16px; border-radius: 8px; font-size: 14px; font-weight: 500; }
+.factory-work :is(input,select) { min-height: 44px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font-size: 14px; }
+.factory-work input::placeholder { color: var(--ink2); opacity: 1; }
+.factory-work .factory-actions { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); align-items: flex-start; gap: 16px; }
+.factory-work .factory-actions input { width: 100%; }
+.factory-work .portfolio-toolbar { gap: 12px; margin: 24px 0 16px; }
+.factory-work .portfolio-toolbar select { width: 180px; }
+.factory-work .factory-list { margin: 16px 0 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.factory-work .factory-list:empty { display: none; }
+.factory-work .factory-list li { padding: 16px; }
+.factory-work .factory-list li:last-child { border-bottom: 0; }
+.factory-work .factory-list .btn { padding: 8px 0; border: 0; background: transparent; justify-content: flex-start; text-align: left; }
+.factory-work .factory-list .btn:hover { text-decoration: underline; text-underline-offset: 4px; }
+.factory-work .studio-hint { font-size: 13px; line-height: 1.6; margin-top: 4px; color: var(--ink2); }
+.factory-work > [role="status"]:not(:empty) { display: block; padding: 16px 20px; margin-bottom: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); }
+.factory-work :focus-visible { outline: 2px solid var(--studio-teal); outline-offset: 3px; }
+@media(max-width:600px) {
+  .factory-work { padding: 24px 0; }
+  .factory-work .factory-actions { padding: 16px; }
+  .factory-work .factory-actions > :is(div, select, button) { width: 100%; flex-basis: 100%; }
+  .factory-work .portfolio-toolbar { flex-wrap: wrap; }
+  .factory-work .portfolio-toolbar > :is(input,select) { width: 100%; flex-basis: 100%; }
+}
 #main>a.btn,.scope-note a{max-width:100%;height:auto;min-height:42px;white-space:normal;overflow-wrap:anywhere}

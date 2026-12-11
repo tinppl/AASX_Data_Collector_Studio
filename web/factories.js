@@ -76,7 +76,7 @@
 
   window.PAGES.factories = function (main) {
     const factory = PC.factoryId();
-    const page = h('section', { class: 'studio factory-page' });
+    const page = h('section', { class: 'studio factory-page ' + (factory ? 'factory-home' : 'factory-directory') });
     const body = h('div', null, h('p', { role: 'status' }, '공장 정보를 불러오는 중…'));
     page.append(body); main.append(page);
     let active = true;
@@ -162,7 +162,7 @@
 
   function factoryWork(main, collection) {
     const factory = PC.factoryId();
-    const page = h('section', { class: 'studio factory-page' });
+    const page = h('section', { class: 'studio factory-page factory-work ' + (collection ? 'factory-collection' : 'factory-connections') });
     main.append(page);
     if (!factory) {
       page.append(PC.factoryLink('공장 선택', '#/factories'));

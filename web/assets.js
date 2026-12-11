@@ -6,8 +6,12 @@ main.append(root);
 const $ = id => root.querySelector('#' + id);
 const factoryId = PC.factoryId();
 const inFactory = url => PC.factoryPath(url, factoryId);
+function boardPath(id, options={}) {
+  return inFactory('#/studio?'+new URLSearchParams({board:'1',focus:id,...options}));
+}
 const attachProject = new URLSearchParams(location.hash.split('?')[1]).get('attach');
 let active = true;
+let boardEntryHandled=false;
 const roles = {
   'PLC':['랙','CPU','통신 모듈','전원','I/O'], '랙':['CPU','통신 모듈','전원','I/O','확장 랙'],
   '사출기':['사출 유닛','형체 유닛','금형','온도조절기'], 'CNC':['제어기','스핀들','축','매거진','공구'],
@@ -315,7 +319,7 @@ function addPanel(parent='', suggested='', onBoardSave=null) {
   basic.append(roleGrid);
   const start=input('','선택 항목'), end=input('','선택 항목');
   const more=el('input'); more.type='checkbox';const keep=el('label',' 저장 후 계속 추가','check');keep.prepend(more);
-  if(host&&!onBoardSave)form.append(field('추가 방법',mode));
+  if(host)form.append(field('추가 방법',mode));
   if(host&&!onBoardSave)form.append(section,field('이 자산과의 관계',relation),relationFields,optional,keep);
   else if(host)form.append(section,relationFields,optional);
   else form.append(section,optional);
@@ -323,12 +327,19 @@ function addPanel(parent='', suggested='', onBoardSave=null) {
     candidates.replaceChildren();
     for(const a of db.assets.filter(a=>a.id!==parent && (identify(a)+' '+(a.fields.model||'')).toLowerCase().includes(search.value.toLowerCase())))
       candidates.add(new Option(identify(a),a.id));
+    showPlacement();
   }
+  const currentLocation=el('p','','muted');
+  function showPlacement(){
+    const item=asset(candidates.value);
+    currentLocation.textContent=item?'현재 위치 · '+(item.parent?path(asset(item.parent)):'독립 · 미배치'):'';
+  }
+  candidates.onchange=showPlacement;
   function draw(){
     if(saveButton)saveButton.textContent=mode.value==='기존 자산 선택'?'이 자산 연결':
       relation.value==='장착'?'등록하고 장착':'설비 등록';
     section.replaceChildren();
-    if(mode.value==='기존 자산 선택'){results(); section.append(field('기존 자산 검색',search),field('연결할 자산',candidates));}
+    if(mode.value==='기존 자산 선택'){results(); section.append(field('기존 자산 검색',search),field('연결할 자산',candidates),currentLocation);}
     else section.append(field('종류',type),field('자산 이름',name));
     name.required=mode.value==='새로 등록';
     optional.hidden=mode.value==='기존 자산 선택';
@@ -572,13 +583,30 @@ function processBoard(view,state){
     history.replaceState(history.state,'',inFactory('#/studio?board=1'));
   }
   if(!byId.has(state.root))state.root='';
-  state.mode ||= ['overview','structure','flow','measure','list'].includes(preferences?.mode)?preferences.mode:'overview';
+  const modes=['overview','structure','flow','measure','split','list'];
+  state.mode ||= modes.includes(preferences?.mode)?preferences.mode:'overview';
   state.layouts ||= new Map();
   const validIds=ids=>Array.isArray(ids)?ids.filter(id=>byId.has(id)):[];
   state.expanded ||= new Set(validIds(preferences?.expanded));
+  state.collapsedSlots ||= new Set(validIds(preferences?.collapsedSlots));
+  state.separateSensors ||= new Set(validIds(preferences?.separateSensors));
+  const entryAsset=byId.get(params.get('focus'));
+  const entryMode=params.get('view');
+  const addFromDetail=entryAsset && params.has('addComponent');
+  if(entryAsset && !boardEntryHandled){
+    state.root=entryAsset.id;
+    for(let parent=byId.get(entryAsset.parent);parent;parent=byId.get(parent.parent)){
+      state.expanded.add(parent.id);state.collapsedSlots.delete(parent.id);state.root=parent.id;
+    }
+    state.id=state.center=entryAsset.id;state.value=null;state.query=query='';
+    if(modes.includes(entryMode))state.mode=entryMode;
+    else if(state.mode==='list')state.mode='flow';
+    boardEntryHandled=true;
+  }
   function savePreferences(){
     try{localStorage.setItem(preferencesKey,JSON.stringify({root:state.root,mode:state.mode,
-      expanded:[...state.expanded]}));}
+      expanded:[...state.expanded],collapsedSlots:[...state.collapsedSlots],
+      separateSensors:[...state.separateSensors]}));}
     catch{}
   }
   const q=input(query,'공장 전체에서 설비 · 센서 · 형번 검색');
@@ -588,8 +616,8 @@ function processBoard(view,state){
   const groups=h('section',{class:'board-groups','aria-label':'설비 구성'});
   const info=h('section',{class:'panel board-info','aria-label':'선택한 설비'});
   const status=h('p',{class:'muted',role:'status'});
-  const viewMode=pick([['overview','한눈에 보기'],['structure','설비 구성'],['flow','생산 흐름'],
-    ['measure','측정값 연결'],['list','목록으로 보기']],state.mode);
+  const viewMode=pick([['overview','한눈에 보기'],['structure','설비 구성'],['flow','공정 흐름'],
+    ['measure','통신·측정값'],['split','나란히 보기'],['list','목록으로 보기']],state.mode);
   viewMode.setAttribute('aria-label','공정판 보기');
   const flowButton=btn('흐름 연결',()=>startFlow());
   const layout=h('div',{class:'board-layout pb-layout'},groups,info);
@@ -638,7 +666,7 @@ function processBoard(view,state){
     state.id=id;state.value=activeValue=value;selectedEdge=null;
     if(center){
       let p=byId.get(id);
-      while(p?.parent){state.expanded.add(p.parent);p=byId.get(p.parent);}
+      while(p?.parent){state.expanded.add(p.parent);state.collapsedSlots.delete(p.parent);p=byId.get(p.parent);}
       if(state.root&&p?.id!==state.root)state.root=p?.id||'';
       state.center=id;draw();graph?.focus(id);
     }else{
@@ -648,32 +676,62 @@ function processBoard(view,state){
   }
   function edgeSelect(edge){
     selectedEdge=edge;
-    state.id=edge.kind==='read'?edge.values[0].d.equipment_id:edge.flow.from;
+    state.id=edge.kind==='read'?edge.values[0].d.equipment_id:edge.flow?.from||edge.from;
     state.value=activeValue=edge.kind==='read'?edge.values[0].d.id+':'+edge.values[0].i:null;
     describe();
     info.querySelector('.pb-edge-detail')?.focus({preventScroll:true});
   }
-  function addOnBoard(parent, point) {
+  function addOnBoard(parent, point, returnToDetail=false) {
     const board=graph;
+    let saved=false;
     addPanel(parent?.id||'', '', id=>{
+      saved=true;
       const added=asset(id);
       if(!added)return;
       const independentOutside=state.root&&!added.parent;
       const placed=!query&&!independentOutside&&point&&(!added.parent||window.isProcessLine(parent));
       if(placed)board?.place(id,point);
       if(independentOutside)state.root='';
-      if(added.parent)state.expanded.add(added.parent);
+      if(added.parent){state.expanded.add(added.parent);state.collapsedSlots.delete(added.parent);}
       state.query=query='';state.id=id;state.value=null;state.center=placed?null:id;
+      if(returnToDetail)history.replaceState(history.state,'',boardPath(id));
       savePreferences();render();
     });
+    if(returnToDetail)$('drawer').addEventListener('close',()=>{
+      if(active&&!saved)location.hash=assetHash(parent.id);
+    },{once:true});
   }
   function selectParent(a) {
     chooseTarget(a.name+' · 새 상위 설비',b=>{
       for(let p=b;p;p=byId.get(p.parent)){
         if(p.id===a.id){PC.toast('자기 자신이나 하위 설비를 선택할 수 없습니다.','bad');return false;}
       }
-      placement(a,false,b.id,()=>{state.expanded.add(b.id);state.id=a.id;render();});return true;
+      placement(a,false,b.id,()=>refreshPlacement(a.id));return true;
     },a.id);
+  }
+  function refreshPlacement(id){
+    let current=asset(id);
+    while(current?.parent){
+      state.expanded.add(current.parent);
+      state.collapsedSlots.delete(current.parent);
+      current=asset(current.parent);
+    }
+    if(state.root)state.root=current?.id||'';
+    state.query=query='';state.id=state.center=id;state.value=null;
+    savePreferences();render();
+  }
+  function sensorDisplayAction(a){
+    return state.separateSensors.has(a.id)?'상위 설비 카드 안에 표시':'공정판에 따로 표시';
+  }
+  function toggleSensorDisplay(a){
+    if(state.separateSensors.delete(a.id)){
+      for(let parent=byId.get(a.parent);parent;parent=byId.get(parent.parent)){
+        state.expanded.add(parent.id);state.collapsedSlots.delete(parent.id);
+      }
+    }else state.separateSensors.add(a.id);
+    state.id=state.center=a.id;
+    selectedEdge=null;
+    savePreferences();draw();graph?.focus(a.id);
   }
   async function saveFlow(body,revision) {
     db=await api({...body,revision});
@@ -731,9 +789,14 @@ function processBoard(view,state){
       ['읽는 장치 변경',()=>withMeasurement(edge.values,'읽는 장치를 바꿀 측정값',selectReader)],
       ['연결 해제',()=>withMeasurement(edge.values,'연결을 해제할 측정값',value=>changeReader(value,null))]
     ];
+    if(edge?.link)return [['연결 편집',()=>linkPanel(byId.get(edge.link.a),edge.link)]];
+    if(edge?.kind==='tree')return [['장착 위치 변경',()=>placement(byId.get(edge.to),false,undefined,
+      ()=>refreshPlacement(edge.to))]];
     if(!a)return [['설비 추가',()=>addOnBoard(null,point)]];
     const line=window.isProcessLine(a);
     const actions=[[line?'이 라인에 설비 추가':'하위 구성품 추가',()=>addOnBoard(a,point)]];
+    if(window.isBoardMountedSensor(a,byId.get(a.parent)))
+      actions.push([sensorDisplayAction(a),()=>toggleSensorDisplay(a)]);
     if(!line){
       actions.push(['다음 공정 연결',()=>startFlow(a.id)],['상위 설비 연결',()=>selectParent(a)]);
       const values=records(a.id).flatMap(d=>d.measurements.map((v,i)=>({d,v,i})));
@@ -825,9 +888,12 @@ function processBoard(view,state){
     })),el('h2',a.name));
     if(selectedEdge){
       const edge=selectedEdge;
-      const section=h('section',{class:'pb-edge-detail',tabindex:-1},el('h3',edge.kind==='flow'?'생산 흐름':'읽는 장치 · '+edge.label),
-        el('p',edge.kind==='flow'?path(byId.get(edge.flow.from))+' → '+path(byId.get(edge.flow.to)):
-          path(byId.get(edge.to))));
+      const title=edge.kind==='read'?'읽는 장치 · '+edge.label:edge.label;
+      const from=edge.flow?.from||edge.link?.a||edge.from;
+      const to=edge.flow?.to||edge.link?.b||edge.to;
+      const section=h('section',{class:'pb-edge-detail',tabindex:-1},el('h3',title),
+        el('p',path(byId.get(from))+' → '+path(byId.get(to))));
+      if(edge.link)section.append(btn('연결 편집',()=>linkPanel(byId.get(from),edge.link)));
       if(edge.kind==='flow')section.append(el('p',edge.flow.condition||'조건 없음'),btn('흐름 편집',()=>flowPanel(null,null,edge.flow)));
       if(edge.kind==='read')for(const {d,v,i} of edge.values){
         section.append(btn(PC.measureName(v)+' · '+path(byId.get(d.equipment_id)),()=>{
@@ -906,8 +972,12 @@ function processBoard(view,state){
         else await PC.openFactoryConnection(factoryId,a.id,'&fromBoard=1');
       }catch(e){PC.toast(e.message,'bad');}finally{open.disabled=false;}
     },'primary');
+    const mountedSensor=window.isBoardMountedSensor(a,byId.get(a.parent));
+    if(mountedSensor)info.append(el('p','장착 위치 · '+path(byId.get(a.parent))+' · '+(a.slot||'세부 위치 미기록'),'muted'));
     info.append(h('div',{class:'board-modes'},detail,open,
-      btn('상위 설비 변경',()=>placement(a,false,undefined,()=>{state.id=a.id;render();})),
+      mountedSensor?btn(sensorDisplayAction(a),()=>toggleSensorDisplay(a)):null,
+      btn('구성품 추가',()=>addOnBoard(a,null)),
+      btn('상위 설비 변경',()=>placement(a,false,undefined,()=>refreshPlacement(a.id))),
       btn('공정판에서 상위 선택',()=>selectParent(a)),btn('다음 공정 연결',()=>startFlow(a.id))));
   }
   function draw(){
@@ -929,17 +999,20 @@ function processBoard(view,state){
     if(error)status.append(' ',btn('다시 불러오기',load));
     if(state.mode!=='list'){
       const center=state.center;
-      graph=window.ProcessBoardGraph(groups,{assets:db.assets,flows:db.flows||[],drafts,state,mode:state.mode,
+      const options={assets:db.assets,flows:db.flows||[],links:db.links||[],drafts,state,
         matches:term?visible:null,factory:factoryId,center,fit:state.fit,path,
         select:selectGraph,edgeSelect,contextItems,collapse(a,closed){
-          if(closed)state.expanded.delete(a.id);
-          else state.expanded.add(a.id);
+          if(closed){state.expanded.delete(a.id);state.collapsedSlots.add(a.id);}
+          else{state.expanded.add(a.id);state.collapsedSlots.delete(a.id);}
           savePreferences();draw();graph?.focus(a.id);
-        }});
+        }};
+      layout.classList.toggle('pb-split-layout',state.mode==='split');
+      graph=state.mode==='split' ? splitBoard(groups,options) :
+        window.ProcessBoardGraph(groups,{...options,mode:state.mode});
       state.center=null;state.fit=false;
       markLinking();describe();return;
     }
-    graph=null;
+    graph=null;layout.classList.remove('pb-split-layout');
     selectedButton=null;
     function node(a,major=false){
       const box=h('div',{class:'board-node'+(major?' branch-root':'')});
@@ -982,6 +1055,8 @@ function processBoard(view,state){
   }
   scope.onchange=()=>{
     stopFlow();selectedEdge=null;state.root=scope.value;state.id='';state.query=query=q.value='';state.y=0;
+    if(new URLSearchParams(location.hash.split('?')[1]).has('focus'))
+      history.replaceState(history.state,'',inFactory('#/studio?board=1'));
     savePreferences();draw();
   };
   viewMode.onchange=()=>{selectedEdge=null;state.mode=viewMode.value;savePreferences();draw();};
@@ -1001,6 +1076,44 @@ function processBoard(view,state){
   }
   $('add').onclick=()=>addOnBoard(null,null);
   draw();load().then(()=>{if(state.y&&groups.isConnected)scrollTo(0,state.y);});
+  if(addFromDetail&&params.get('focus')===state.id){
+    history.replaceState(history.state,'',boardPath(entryAsset.id));
+    addOnBoard(entryAsset,null,true);
+  }
+}
+function splitBoard(host,options){
+  const {h}=PC;
+  const panes=[['flow','공정 흐름'],['measure','통신·측정값']].map(([mode,label])=>({
+    mode,label,graphHost:h('div',{})
+  }));
+  const state=options.state;
+  const tabs=h('div',{class:'pb-split-tabs','aria-label':'표시할 공정판'});
+  const grid=h('div',{class:'pb-split'});
+  host.replaceChildren(tabs,grid);
+  let activeGraphMode=state.splitMode||'flow';
+  for(const pane of panes){
+    pane.section=h('section',{class:'pb-split-pane','aria-label':pane.label},h('h2',{},pane.label),pane.graphHost);
+    grid.append(pane.section);
+    pane.graph=window.ProcessBoardGraph(pane.graphHost,{...options,mode:pane.mode,
+      select(id){activeGraphMode=pane.mode;options.select(id);},
+      contextItems(context){activeGraphMode=pane.mode;return options.contextItems(context);}});
+    pane.control=btn(pane.label,()=>activate(pane.mode));
+    tabs.append(pane.control);
+  }
+  function activate(mode){
+    activeGraphMode=state.splitMode=mode;
+    for(const pane of panes){
+      pane.section.classList.toggle('pb-split-active',pane.mode===mode);
+      pane.control.setAttribute('aria-pressed',String(pane.mode===mode));
+    }
+  }
+  activate(state.splitMode||'flow');
+  grid.classList.add('pb-split-ready');
+  return {
+    focus(id){panes.find(p=>p.mode===activeGraphMode).graph.focus(id);},
+    place(id,point){panes.find(p=>p.mode===activeGraphMode).graph.place(id,point);},
+    update(...args){for(const pane of panes)pane.graph.update(...args);}
+  };
 }
 function list(view) {
   const panel=el('section',undefined,'panel'), filters=el('div',undefined,'filters'), rows=el('div');
@@ -1171,7 +1284,10 @@ function detail(view,a){
   outline.open=!matchMedia('(max-width:700px)').matches;
   outline.append(el('summary','구성 트리'));tree(outline,root);aside.append(outline);
   const p=el('section',undefined,'panel'),bar=el('div',undefined,'bar');if(tab==='구성'){
-    bar.append(el('h2','구성'),btn('구성품 추가',()=>addPanel(a.id),'primary'));
+    const add=PC.h('details',{class:'asset-add-options'},PC.h('summary',{},'구성품 추가'),
+      PC.h('div',{},btn('여기서 등록',()=>{add.open=false;addPanel(a.id);}),
+        PC.factoryLink('공정판에서 추가',boardPath(a.id,{addComponent:'1'}))));
+    bar.append(el('h2','구성'),add);
   }
   
   const sections=el('nav',undefined,'tabs');
@@ -1255,6 +1371,9 @@ function render(){
   $('add').onclick=()=>addPanel();
   $('asset-actions').hidden=!a;
   $('asset-actions').open=false;
+  $('show-on-board').onclick=()=>{location.hash=boardPath(a.id);};
+  $('show-on-measure').onclick=()=>{location.hash=boardPath(a.id,{view:'measure'});};
+  $('move-asset').onclick=()=>{$('asset-actions').open=false;placement(a);};
   $('export').hidden=!a;
   $('export').onclick=()=>exportPanel(a);
   $('assign').hidden=!a||Boolean(factoryId);
@@ -1267,7 +1386,7 @@ function render(){
     crumb.append(assetLink('자산 목록'));
     for(const parent of parents)crumb.append(assetLink(parent.name,parent.id));
     detail(view,a);
-   } else if(factoryId){
+   } else if(factoryId||new URLSearchParams(location.hash.split('?')[1]).has('board')){
     const board=new URLSearchParams(location.hash.split('?')[1]).has('board');
     let state=PC.boardStates.get(factoryId);
     if(!state)PC.boardStates.set(factoryId,state={query:'',expanded:new Set()});

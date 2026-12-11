@@ -1,12 +1,21 @@
 'use strict';
 
 window.isProcessLine = asset => /(?:라인|line)$/i.test(asset.kind);
+window.isBoardMountedSensor = (asset,parent) => Boolean(parent && !window.isProcessLine(parent) &&
+  (/(?:센서|sensor)$/i.test(asset.kind) ||
+    (asset.kind==='일반 자산' && /(?:센서|sensor)$/i.test(asset.name.trim()))));
 
 window.ProcessBoardGraph = function (host, options) {
   const {h} = PC;
-  const {assets, flows, drafts, state, mode, matches, path, select, edgeSelect, collapse} = options;
+  const {assets, flows, links, drafts, state, mode, matches, path, select, edgeSelect, collapse} = options;
   const width = 216, height = 72, stepX = 246, margin = 40;
   const isSmall = a => /(?:CPU|I\/O|센서|sensor|모듈|module|^전원$)/i.test(a.kind);
+  const moduleType = /^(CPU|I\/O|입력\s*모듈|출력\s*모듈|입출력\s*모듈|통신\s*모듈|전원(?:\s*모듈)?|랙|확장\s*랙)$/i;
+  const isSlotComponent = (a,parent) =>
+    (moduleType.test(a.kind) || (a.kind==='일반 자산' && moduleType.test(a.name.trim()))) &&
+    (/^(PLC|랙|확장\s*랙)$/i.test(parent.kind) || Boolean(a.slot));
+  const isCompactComponent = (a,parent) => isSlotComponent(a,parent) ||
+    (window.isBoardMountedSensor(a,parent) && !state.separateSensors.has(a.id));
   const byId = new Map(assets.map(a => [a.id, a]));
   const children = new Map();
   for (const a of assets) {
@@ -44,14 +53,21 @@ window.ProcessBoardGraph = function (host, options) {
 
   const visible = new Set(), compactIn = new Map(), compactChildren = new Map();
   const groups = [];
-  function reveal(a, host) {
-    visible.add(a.id);
-    if (a.id !== host) compactIn.set(a.id, host);
+  function reveal(a, group, host=a.id, exposed=true) {
+    if (a.id===host) group.items.push(a);
+    if (exposed) visible.add(a.id);
+    if (a.id !== host && exposed) compactIn.set(a.id, host);
     const shown = [];
-    for (const child of children.get(a.id) || []) {
-      if (matches?.has(child.id) || state.expanded.has(a.id)) {
-        shown.push(child);
-        reveal(child, host);
+    const direct=children.get(a.id)||[];
+    const expanded=exposed && Boolean(matches || state.expanded.has(a.id) ||
+      (!state.collapsedSlots.has(a.id) && direct.some(child=>child.slot && isSlotComponent(child,a))));
+    for (const child of direct) {
+      if(matches&&!matches.has(child.id)) continue;
+      if(isCompactComponent(child,a)){
+        if(expanded)shown.push(child);
+        reveal(child,group,host,expanded);
+      }else{
+        reveal(child,group);
       }
     }
     compactChildren.set(a.id, shown);
@@ -61,11 +77,11 @@ window.ProcessBoardGraph = function (host, options) {
     if (window.isProcessLine(root)) {
       visible.add(root.id);
       const items = (children.get(root.id) || []).filter(a=>!matches||matches.has(a.id));
-      for (const a of items) reveal(a, a.id);
-      groups.push({root, items});
+      const group={root,items:[]};
+      for (const a of items) reveal(a,group);
+      groups.push(group);
     } else {
-      independent.items.push(root);
-      reveal(root, root.id);
+      reveal(root,independent);
     }
   }
   if (independent.items.length) groups.push(independent);
@@ -77,9 +93,11 @@ window.ProcessBoardGraph = function (host, options) {
   }
   const external = new Set();
   function endpoint(id) {
-    if (!byId.has(id)) return null;
+    const item=byId.get(id);
+    if (!item) return null;
     const inside = anchor(id);
-    if (inside) return inside;
+    const parent=byId.get(item.parent);
+    if(inside && (!matches || visible.has(id) || (parent && isCompactComponent(item,parent))))return inside;
     external.add(id);
     return id;
   }
@@ -95,6 +113,21 @@ window.ProcessBoardGraph = function (host, options) {
         continue;
       }
       edges.push({kind:'flow', from, to, label:flow.condition || '생산 흐름', flow});
+    }
+  }
+  if (['overview','structure'].includes(mode)) {
+    for(const child of assets){
+      const parent=byId.get(child.parent);
+      if(!parent || !visible.has(child.id) || !visible.has(parent.id) ||
+        window.isProcessLine(parent) || compactIn.has(child.id)) continue;
+      edges.push({kind:'tree',from:parent.id,to:child.id,label:'장착'});
+    }
+  }
+  if (['overview','measure'].includes(mode)) {
+    for(const link of links){
+      if(!anchor(link.a) && !anchor(link.b)) continue;
+      const from=endpoint(link.a), to=endpoint(link.b);
+      if(from && to && from!==to)edges.push({kind:'link',from,to,label:link.kind,link});
     }
   }
   for (const d of drafts || []) {
@@ -197,8 +230,11 @@ window.ProcessBoardGraph = function (host, options) {
   const camera = saved.camera && ['x','y','scale'].every(k=>Number.isFinite(saved.camera[k])) ?
     {...saved.camera} : {x:0,y:0,scale:1};
   const footer = h('div',{class:'pb-footer'},
-    h('div',{class:'pb-legend'},h('span',{class:'tree'},'그룹 · 소속'),h('span',{class:'flow'},'생산 흐름 →'),
-      h('span',{class:'read'},'읽는 장치')),
+    h('div',{class:'pb-legend'},h('span',{class:'tree'},'그룹 · 소속'),
+      ['flow','overview'].includes(mode)?h('span',{class:'flow'},'생산 흐름 →'):null,
+      ['overview','structure'].includes(mode)?h('span',{class:'tree'},'장착'):null,
+      ['overview','measure'].includes(mode)?h('span',{class:'link'},'등록된 별도 연결'):null,
+      ['measure','overview'].includes(mode)?h('span',{class:'read'},'읽는 장치'):null),
     h('div',{class:'pb-actions'},btn('−',()=>zoom(0.85),{'aria-label':'축소'}),zoomLabel,
       btn('+',()=>zoom(1.18),{'aria-label':'확대'}),btn('전체 맞춤',()=>fit()),btn('선택 맞춤',()=>fit(state.id)),
       btn('정렬',reset),btn('배치 실행 취소',undo)));
@@ -262,13 +298,17 @@ window.ProcessBoardGraph = function (host, options) {
         h('strong',{},a.name),h('small',{},summary));
     } else {
       control.append(h('strong',{},a.name));
-      if(kind==='pb-component-label')control.append(h('small',{},(a.slot?'슬롯 '+a.slot+' · ':'')+a.kind));
+      if(kind==='pb-component-label'){
+        const location=window.isBoardMountedSensor(a,byId.get(a.parent)) ?
+          (a.slot||'세부 위치 미기록') : (a.slot?'슬롯 '+a.slot:'슬롯 미지정');
+        control.append(h('small',{},location+' · '+a.kind));
+      }
     }
     contextFor(control,{asset:a});
     return control;
   }
   function componentPanel(a, card, depth=0) {
-    const count=children.get(a.id)?.length;
+    const count=children.get(a.id)?.filter(child=>isCompactComponent(child,a)).length;
     if (!count || external.has(a.id)) return null;
     const nested=compactChildren.get(a.id)||[];
     const expanded=Boolean(nested.length);
@@ -289,7 +329,8 @@ window.ProcessBoardGraph = function (host, options) {
   }
   for (const group of groups) {
     for (const a of group.items) {
-      const card = h('div',{class:'pb-card'+(isSmall(a)?' compact':'')+(external.has(a.id)?' external':'')});
+      const card = h('div',{class:'pb-card'+(isSmall(a)?' compact':'')+(external.has(a.id)?' external':''),
+        'data-asset-id':a.id});
       card.oncontextmenu=e=>showMenu(e,{asset:a},card,true);
       const values = valuesByNode.get(a.id) || 0, missing = unassigned.get(a.id) || 0;
       const summary = [drafts && values ? '값 '+values+'개' : '', missing ? '미지정 '+missing : '',
@@ -309,17 +350,28 @@ window.ProcessBoardGraph = function (host, options) {
     const title=group.root?.name || group.title;
     const ids=group.items.map(a=>a.id);
     const box=h('div',{class:'pb-band'+(group.root?' line-group':'')});
+    const groupIds=ids.length?ids:[group.root.id];
     const handle=group.root?assetControl(group.root,'pb-group-handle'):btn(title,()=>{},{class:'pb-group-handle'});
-    makeDraggable(handle,ids.length?ids:[group.root.id]);
+    makeDraggable(handle,groupIds);
+    const moveHandle=btn('그룹 이동',()=>{},{
+      class:'pb-group-handle pb-group-move','aria-label':title+' 그룹 이동',
+      'aria-keyshortcuts':'ArrowUp ArrowDown ArrowLeft ArrowRight',
+      title:'끌거나 방향키를 눌러 그룹 전체를 이동'
+    });
+    makeDraggable(moveHandle,groupIds);
+    box.onpointerdown=event=>{
+      if(!event.target.closest('button')&&!host.closest('.pb-connecting'))drag(event,groupIds);
+    };
     const heading=h('div',{class:'pb-group-heading'},handle);
     if (group.root) {
       heading.append(h('span',{},'설비 '+group.items.length+'개'),moreButton(group.root,{asset:group.root,group:true}));
       box.dataset.line=group.root.id;
       nodes.set(group.root.id,{card:box,mark:heading,choose:handle});
     }
+    heading.append(moveHandle);
     box.append(heading);
     bands.append(box);
-    return {ids:ids.length?ids:[group.root.id],box};
+    return {ids:groupIds,box};
   });
 
   function bounds(ids) {
@@ -329,6 +381,61 @@ window.ProcessBoardGraph = function (host, options) {
     return {x,y,w:Math.max(...points.map(p=>p.x))+width-x,h:Math.max(...points.map(p=>p.y+p.h))-y};
   }
   const cardHeight=id=>nodes.get(id)?.card.classList.contains('pb-card')?nodes.get(id).card.offsetHeight:height;
+  const intersects=(a,b,gap=0)=>a.x+a.w+gap>b.x && b.x+b.w+gap>a.x &&
+    a.y+a.h+gap>b.y && b.y+b.h+gap>a.y;
+  function bandRect(ids){
+    const b=bounds(ids);
+    return {x:b.x-20,y:b.y-46,w:b.w+40,h:b.h+66};
+  }
+  function separateBands(moved=[]){
+    const moving=new Set(moved), occupied=[];
+    const isMoving=group=>group.ids.some(id=>moving.has(id));
+    const ordered=[...groupBands].sort((a,b)=>Number(isMoving(a))-Number(isMoving(b)));
+    for(const {ids} of ordered){
+      const rect=bandRect(ids), clear=candidate=>occupied.every(other=>!intersects(candidate,other,16));
+      const persist=ids.some(id=>moving.has(id));
+      let next=rect;
+      if(!clear(rect)){
+        const candidates=occupied.flatMap(other=>[
+          {...rect,x:other.x+other.w+16},{...rect,y:other.y+other.h+16}
+        ]);
+        const distance=p=>Math.hypot(p.x-rect.x,p.y-rect.y);
+        next=candidates.filter(clear).sort((a,b)=>distance(a)-distance(b))[0];
+        for(const id of ids){
+          const p=positions.get(id);
+          const shifted={x:p.x+next.x-rect.x,y:p.y+next.y-rect.y};
+          positions.set(id,shifted);
+          if(persist)recordPosition(id,shifted);
+        }
+      }
+      occupied.push(next);
+    }
+  }
+  function avoidOverlap(moved=[]){
+    const gap=16, moving=new Set(moved), occupied=[];
+    const cards=[...positions.keys()].filter(id=>nodes.get(id)?.card.classList.contains('pb-card'));
+    cards.sort((a,b)=>Number(moving.has(a))-Number(moving.has(b)));
+    for(const id of cards){
+      const card=nodes.get(id).card;
+      const w=card.offsetWidth, h=card.offsetHeight;
+      const original=positions.get(id), x=Math.max(24,original.x), y=Math.max(44,original.y);
+      const clear=point=>occupied.every(p=>point.x+w+gap<=p.x || point.x>=p.x+p.w+gap ||
+        point.y+h+gap<=p.y || point.y>=p.y+p.h+gap);
+      const intended={x,y};
+      let point=intended;
+      if(!clear(intended)){
+        const candidates=occupied.flatMap(p=>[
+          {x:p.x+p.w+gap,y},{x:p.x-w-gap,y},{x,y:p.y+p.h+gap},{x,y:p.y-h-gap}
+        ]);
+        const distance=p=>Math.hypot(p.x-x,p.y-y);
+        point=candidates.filter(p=>p.x>=24&&p.y>=44&&clear(p)).sort((a,b)=>distance(a)-distance(b))[0];
+      }
+      positions.set(id,point);
+      occupied.push({...point,w,h});
+      if(moving.has(id))recordPosition(id,point);
+    }
+    separateBands(moved);
+  }
   function relativeRect(element) {
     const frame=plane.getBoundingClientRect(), rect=element.getBoundingClientRect();
     const scale=frame.width/(plane.offsetWidth||1)||1;
@@ -378,25 +485,29 @@ window.ProcessBoardGraph = function (host, options) {
     }
     const all = bounds([...positions.keys()]);
     for (const {ids,box} of groupBands) {
-      const b = bounds(ids);
-      position(box,{x:b.x-20,y:b.y-46});
-      box.style.width=b.w+40+'px';
-      box.style.height=b.h+66+'px';
+      const b = bandRect(ids);
+      position(box,b);
+      box.style.width=b.w+'px';
+      box.style.height=b.h+'px';
     }
     const ports=new Map([...nodes.keys()].map(id=>[id,portRect(id)]));
+    const obstacles=[...new Set([...nodes.values()].map(node=>node.card))]
+      .filter(card=>card.classList.contains('pb-card')).map(relativeRect);
+    const occupiedLabels=[];
     for (const [index,{edge,line,arrow,label,hit}] of edgeNodes.entries()) {
       const a=ports.get(edge.from), b=ports.get(edge.to);
-      const toRight = b.x >= a.x + a.w + 18;
-      const toLeft = b.x + b.w + 18 <= a.x;
-      const offset=edge.kind==='read'?8:-8;
-      const ay=a.centerY+offset, by=b.centerY+offset;
-      const start=a.x+(toLeft?0:a.w), end=b.x+(toRight?0:b.w);
-      const route = routed(start,ay,end,by,toLeft?-1:1,toRight?-1:1,edge,index);
-      const path=route.points.map(([x,y],i)=>(i?'L':'M')+x+' '+y).join(' ');
-      line.setAttribute('d',path);hit.setAttribute('d',path);
-      arrow.setAttribute('d',edge.kind==='flow'?'M'+(end+(toRight?-9:9))+' '+(by-5)+'L'+end+' '+by+
-        'L'+(end+(toRight?-9:9))+' '+(by+5):'');
-      position(label,route.label);
+      const points=routed(a,b,obstacles,index);
+      const path=points.map(([x,y],i)=>(i?'L':'M')+x+' '+y).join(' ');
+      line.setAttribute('d',path);
+      hit.setAttribute('d',path);
+      arrow.setAttribute('d',edge.kind==='flow'&&points.length?arrowPath(points):'');
+      const spot=labelPosition(points,label,[...obstacles,...occupiedLabels]);
+      label.style.visibility=spot?'':'hidden';
+      if(spot){
+        position(label,spot);
+        occupiedLabels.push({x:spot.x-label.offsetWidth/2,y:spot.y-label.offsetHeight/2,
+          w:label.offsetWidth,h:label.offsetHeight});
+      }
     }
     const ratio = Math.min(118/(all.w+20),64/(all.h+20));
     mini.replaceChildren(...[...positions.values()].map(p=>{
@@ -407,41 +518,75 @@ window.ProcessBoardGraph = function (host, options) {
     }));
     transform();
   }
-  function routed(x1,y1,x2,y2,out,into,edge,index) {
-    const lane = 16 + (index%5)*4;
-    const start=x1+out*lane, end=x2+into*lane;
-    const from=compactIn.get(edge.from)||edge.from, to=compactIn.get(edge.to)||edge.to;
-    const obstacles=[...positions].filter(([id])=>id!==from&&id!==to&&nodes.get(id)?.card.classList.contains('pb-card'))
-      .map(([id,p])=>({...p,h:cardHeight(id)}));
-    const clear=(points)=>points.slice(1).every(([x,y],i)=>{
-      const [px,py]=points[i];
-      return obstacles.every(p=>Math.max(x,px)<p.x-4 || Math.min(x,px)>p.x+width+4 ||
-        Math.max(y,py)<p.y-4 || Math.min(y,py)>p.y+p.h+4);
-    });
-    const xs=[(start+end)/2,start,end];
-    const ys=[(y1+y2)/2,Math.min(y1,y2)-44,Math.max(y1,y2)+58];
-    const nearby=obstacles.map(p=>({p,distance:Math.abs(p.x-(x1+x2)/2)+Math.abs(p.y-(y1+y2)/2)}))
-      .sort((a,b)=>a.distance-b.distance).slice(0,10);
-    for (const {p} of nearby) { xs.push(p.x-12,p.x+width+12); ys.push(p.y-12,p.y+p.h+12); }
-    let best=null, cost=Infinity;
-    function candidate(middle) {
-      const points=[[x1,y1],[start,y1],...middle,[end,y2],[x2,y2]];
-      const distance=points.slice(1).reduce((sum,[x,y],i)=>sum+Math.abs(x-points[i][0])+Math.abs(y-points[i][1]),0);
-      if (distance<cost && clear(points)) { best=points; cost=distance; }
+  function routed(a,b,obstacles,index,lane=10+(index%4)*3){
+    function ports(r){
+      const y=Math.min(r.y+r.h-6,Math.max(r.y+6,r.centerY+(index%5-2)*5));
+      const x=r.x+r.w/2+(index%5-2)*6;
+      return [
+        [[r.x,y],[r.x-lane,y]],[[r.x+r.w,y],[r.x+r.w+lane,y]],
+        [[x,r.y],[x,r.y-lane]],[[x,r.y+r.h],[x,r.y+r.h+lane]]
+      ];
     }
-    if (out!==into) {
-      for (const x of xs) {
-        if (out>0?(x>=start && x<=end):(x<=start && x>=end)) candidate([[x,y1],[x,y2]]);
+    function clear([x,y],[u,v],skip){
+      return obstacles.every(r=>r===skip || Math.max(x,u)<r.x-4 || Math.min(x,u)>r.x+r.w+4 ||
+        Math.max(y,v)<r.y-4 || Math.min(y,v)>r.y+r.h+4);
+    }
+    const nearby=obstacles.map(r=>({r,distance:Math.hypot(r.x-(a.x+b.x)/2,r.y-(a.y+b.y)/2)}))
+      .sort((x,y)=>x.distance-y.distance).slice(0,10).map(item=>item.r);
+    const spacing=Math.min(12,lane);
+    const xs=nearby.flatMap(r=>[r.x-spacing,r.x+r.w+spacing]);
+    const ys=nearby.flatMap(r=>[r.y-spacing,r.y+r.h+spacing]);
+    if(obstacles.length){
+      xs.push(Math.min(...obstacles.map(r=>r.x))-24,Math.max(...obstacles.map(r=>r.x+r.w))+24);
+      ys.push(Math.min(...obstacles.map(r=>r.y))-24,Math.max(...obstacles.map(r=>r.y+r.h))+24);
+    }
+    let best=[], score=Infinity;
+    const aBox=obstacles.find(r=>r.x===a.x&&r.y===a.y&&r.w===a.w&&r.h===a.h);
+    const bBox=obstacles.find(r=>r.x===b.x&&r.y===b.y&&r.w===b.w&&r.h===b.h);
+    for(const [start,out] of ports(a)){
+      if(!clear(start,out,aBox))continue;
+      for(const [end,into] of ports(b)){
+        if(!clear(end,into,bBox))continue;
+        const [x,y]=out,[u,v]=into;
+        const candidates=[
+          ...[x,u,(x+u)/2,...xs].map(k=>[[k,y],[k,v]]),
+          ...[y,v,(y+v)/2,...ys].map(k=>[[x,k],[u,k]])
+        ];
+        for(const middle of candidates){
+          const inner=[out,...middle,into];
+          const points=[start,...inner,end].filter((p,i,all)=>!i||p[0]!==all[i-1][0]||p[1]!==all[i-1][1]);
+          let cost=0;
+          for(let i=1;i<points.length;i++){
+            const dx=points[i][0]-points[i-1][0],dy=points[i][1]-points[i-1][1];
+            cost+=Math.abs(dx)+Math.abs(dy);
+            if(i>1 && (dx!==0)!==(points[i-1][0]!==points[i-2][0]))cost+=18;
+          }
+          if(cost>=score||!inner.slice(1).every((p,i)=>clear(inner[i],p)))continue;
+          best=points;score=cost;
+        }
       }
     }
-    for (const y of ys) candidate([[start,y],[end,y]]);
-    const y=Math.max(y1,y2)+58;
-    const points=best||[[x1,y1],[start,y1],[start,y],[end,y],[end,y2],[x2,y2]];
-    const middle=points.slice(1,-1);
-    const segment=middle.slice(1).map((p,i)=>[middle[i],p]).sort((a,b)=>
-      (Math.abs(b[0][0]-b[1][0])+Math.abs(b[0][1]-b[1][1]))-
-      (Math.abs(a[0][0]-a[1][0])+Math.abs(a[0][1]-a[1][1])))[0];
-    return {points,label:{x:(segment[0][0]+segment[1][0])/2,y:(segment[0][1]+segment[1][1])/2}};
+    return best.length||lane===6?best:routed(a,b,obstacles,index,6);
+  }
+  function arrowPath(points){
+    const [x,y]=points.at(-1), [u,v]=points.at(-2);
+    const dx=Math.sign(x-u), dy=Math.sign(y-v);
+    const backX=x-9*dx, backY=y-9*dy;
+    return 'M'+(backX+5*dy)+' '+(backY-5*dx)+'L'+x+' '+y+'L'+(backX-5*dy)+' '+(backY+5*dx);
+  }
+  function labelPosition(points,label,obstacles){
+    const w=label.offsetWidth,h=label.offsetHeight;
+    const segments=points.slice(1).map((point,i)=>[points[i],point]);
+    const length=([[x,y],[u,v]])=>Math.abs(x-u)+Math.abs(y-v);
+    segments.sort((a,b)=>length(b)-length(a));
+    for(const [[x,y],[u,v]] of segments){
+      for(const ratio of [.5,.33,.67]){
+        const point={x:x+(u-x)*ratio,y:y+(v-y)*ratio};
+        const rect={x:point.x-w/2,y:point.y-h/2,w,h};
+        if(obstacles.every(r=>!intersects(rect,r,4)))return point;
+      }
+    }
+    return null;
   }
   function remember() {
     saved.undo.push({...saved.positions});
@@ -451,7 +596,7 @@ window.ProcessBoardGraph = function (host, options) {
     if (!saved.undo.length) return;
     saved.positions=saved.undo.pop();
     for (const [id,base] of defaults) positions.set(id,saved.positions[id]||base);
-    paint(); save();
+    avoidOverlap(); paint(); save();
   }
   async function reset() {
     if (!await PC.confirmBox('이 보기에서 옮긴 카드를 기본 위치로 되돌립니다. 배치 실행 취소로 복원할 수 있습니다.',
@@ -460,11 +605,19 @@ window.ProcessBoardGraph = function (host, options) {
     remember();
     saved.positions={};
     for (const [id,p] of defaults) positions.set(id,p);
-    paint(); fit();
+    avoidOverlap(); paint(); fit();
   }
-  function move(id,x,y) {
-    const p={x:Math.max(24,Math.min(200000,x)),y:Math.max(44,Math.min(200000,y))};
-    positions.set(id,p);
+  function moveBlock(origins,dx,dy){
+    const before=origins.map(([id])=>[id,positions.get(id)]);
+    for(const [id,p] of origins)positions.set(id,{x:p.x+dx,y:p.y+dy});
+    const bands=groupBands.map(group=>bandRect(group.ids));
+    if(bands.some((rect,i)=>bands.slice(i+1).some(other=>intersects(rect,other,16)))){
+      for(const [id,p] of before)positions.set(id,p);
+      return;
+    }
+    for(const [id] of origins)recordPosition(id,positions.get(id));
+  }
+  function recordPosition(id,p) {
     Object.defineProperty(saved.positions,id,{value:p,enumerable:true,configurable:true,writable:true});
   }
   function moveByKey(event,ids) {
@@ -472,11 +625,8 @@ window.ProcessBoardGraph = function (host, options) {
     if(!delta)return;
     event.preventDefault(); remember();
     const b=bounds(ids), dx=Math.max(24-b.x,delta[0]), dy=Math.max(44-b.y,delta[1]);
-    for(const id of ids){
-      const p=positions.get(id);
-      move(id,p.x+dx,p.y+dy);
-    }
-    paint(); save();
+    moveBlock(ids.map(id=>[id,positions.get(id)]),dx,dy);
+    avoidOverlap(ids); paint(); save();
   }
   function makeDraggable(control,ids) {
     const contextKey=control.onkeydown;
@@ -501,13 +651,14 @@ window.ProcessBoardGraph = function (host, options) {
       if (!moved) remember();
       moved=true;
       const mx=Math.max(24-box.x,dx/camera.scale), my=Math.max(44-box.y,dy/camera.scale);
-      for(const [id,origin] of origins)move(id,origin.x+mx,origin.y+my);
+      moveBlock(origins,mx,my);
       if(frame===null) frame=requestAnimationFrame(()=>{frame=null;paint();});
     };
     handle.onlostpointercapture=()=>{
       handle.onpointermove=null;
       handle.onpointercancel=null;
       if (moved) {
+        avoidOverlap(ids); paint();
         save();
         const cancelClick=e=>{e.preventDefault();e.stopImmediatePropagation();};
         handle.addEventListener('click',cancelClick,{capture:true,once:true});
@@ -555,16 +706,20 @@ window.ProcessBoardGraph = function (host, options) {
     e.preventDefault();
     camera.x+=delta[0]; camera.y+=delta[1]; transform(); commitCamera();
   };
-  paint();
+  avoidOverlap(); paint();
   if (!saved.camera || options.center || options.fit || matches) fit(options.center,Boolean(drafts||options.center));
   return {
     focus(id) { nodes.get(id)?.choose.focus({preventScroll:true}); },
     center(id) { fit(id); },
-    place(id,point) { if(point){move(id,point.x,point.y);save();} },
+    place(id,point) {
+      if(point){recordPosition(id,{x:Math.max(24,point.x),y:Math.max(44,point.y)});save();}
+    },
     update(id, source, selectedEdge) {
+      const peers=new Set(edges.filter(edge=>edge.from===id||edge.to===id)
+        .map(edge=>edge.from===id?edge.to:edge.from));
       for (const [key,{mark,choose}] of nodes) {
         choose.setAttribute('aria-pressed',String(key===id));
-        mark.classList.toggle('pb-peer',key===source || Boolean(selectedEdge && [selectedEdge.from,selectedEdge.to].includes(key)));
+        mark.classList.toggle('pb-peer',key===source || peers.has(key) || Boolean(selectedEdge && [selectedEdge.from,selectedEdge.to].includes(key)));
       }
       for (const item of edgeNodes) {
         const related = !id || item.edge.from===id || item.edge.to===id || item.edge===selectedEdge;

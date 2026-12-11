@@ -33,7 +33,7 @@
 </header>
 <main id="main"></main>
 <template id="equipment-template">
-<section class="top"><div><nav id="breadcrumb" aria-label="현재 위치" hidden></nav><h1 id="title" tabindex="-1">자산 목록</h1><p id="subtitle"></p></div><div class="actions"><button id="import">기존 AASX 가져오기</button><button class="primary" id="add">설비 등록</button><button class="primary" id="export" hidden>AASX 내보내기</button><details id="asset-actions" hidden><summary>자산 작업</summary><div><button id="assign" hidden>공장 소속 지정</button><button class="delete-action" id="delete">자산 삭제 검토</button></div></details></div></section>
+<section class="top"><div><nav id="breadcrumb" aria-label="현재 위치" hidden></nav><h1 id="title" tabindex="-1">자산 목록</h1><p id="subtitle"></p></div><div class="actions"><button id="import">기존 AASX 가져오기</button><button class="primary" id="add">설비 등록</button><button class="primary" id="export" hidden>AASX 내보내기</button><details id="asset-actions" hidden><summary>자산 작업</summary><div><button id="show-on-board">공정판에서 보기</button><button id="show-on-measure">측정값 연결 보기</button><button id="move-asset">장착 위치 변경</button><button id="assign" hidden>공장 소속 지정</button><hr><button class="delete-action" id="delete">자산 삭제 검토</button></div></details></div></section>
 <input type="file" id="file" accept=".json,.aasx" hidden>
 <div id="content"><p role="status">자산 목록을 불러오는 중…</p></div><p role="status" id="notice"></p>
 <dialog id="drawer" aria-labelledby="dialogtitle"><div class="dialoghead"><h2 id="dialogtitle"></h2><button id="close" aria-label="닫기">닫기</button></div><form id="form"></form></dialog>
