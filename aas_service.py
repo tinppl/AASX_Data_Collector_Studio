@@ -197,7 +197,8 @@ def assess(raw):
               {"label": "현장 연결·값 검증", "ok": False}]
     return {"issues": issues, "checks": checks, "recommendations": recommendations,
             "can_export": not any(i["level"] == "error" for i in issues),
-            "can_apply": not any(i["level"] in ("error", "blocker") for i in issues),
+            "can_apply": not any(i["level"] in ("error", "blocker") and
+                                 i["field"] not in ("asset.manufacturer", "asset.model") for i in issues),
             "notice": "앱 내부 검사입니다. IDTA 템플릿 인증·실기기 검증을 의미하지 않습니다.",
             "profile": PROFILE}
 

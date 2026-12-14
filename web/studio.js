@@ -262,7 +262,7 @@
             btn('삭제', { size: 'sm', icon: 'trash', onclick: () => { project.tags.splice(i, 1); changed(); render(); } })),
           h('div', { class: 'studio-grid signal-grid' }, signalInput(factory && 'label' in t ? 'label' : 'name', factory && 'label' in t ? '값 이름' : '신호 이름 *',
             { placeholder: factory ? '예: 온도' : '예: FlowRate', maxlength: factory ? 100 : 64 }),
-            hasSource ? signalInput('address', '읽기 주소', { placeholder: xgt ? '%DW100' : '40001' }) : null,
+            hasSource ? signalInput('address', '읽기 주소', { placeholder: xgt ? '예: %DW100' : '예: 40001' }) : null,
             hasSource ? signalSelect('type', '자료형', { u16: 'u16 · 16비트 양의 정수', i16: 'i16 · 16비트 정수', u32: 'u32 · 32비트 양의 정수', i32: 'i32 · 32비트 정수', f32: 'f32 · 실수', bool: 'bool · 켜짐/꺼짐' }) : null,
             signalInput('unit', '단위', { placeholder: '예: L/min, °C' })),
           hasSource ? h('details', { class: 'studio-details' }, h('summary', null, '주소 영역 · 워드 순서 · 스케일 · 의미 식별자'),
@@ -341,7 +341,8 @@
                 h('p',null,'IP, 신호 주소, 고객 정보와 첨부를 포함한 초안 전체를 담습니다. 외부 전달 전에 확인하세요.'),
                 btn('연결 초안 다운로드 (AASX)', { disabled: !data.can_export, onclick: download })))),
           h('div', { class: 'studio-actions' },
-            h('div', null, h('strong', null, '이 수집기에 설정 추가'), h('p', { class: 'studio-hint' }, data.can_apply ? '장치 1개와 신호·주기 작업을 미리 확인합니다.' : '통신 정보와 신호 매핑을 완료하면 사용할 수 있습니다.')),
+            h('div', null, h('strong', null, '이 수집기에 설정 추가'), h('p', { class: 'studio-hint' },
+              data.can_apply ? '장치 1개와 신호·주기 작업을 미리 확인합니다.' : '위의 수집 필수 항목과 입력 오류를 확인하세요.')),
             btn('적용 내용 미리보기', { icon: 'eye', disabled: !data.can_apply ||
               (factory && !sources.some(item => item.id === sourceId)), onclick: previewApply })),
           h('p', { class: 'studio-validation' }, data.notice, ' 파일은 앱 정의 서브모델을 사용합니다.')].filter(Boolean));

@@ -40,6 +40,19 @@ def repack(data, edit):
 
 
 class AasTests(unittest.TestCase):
+    def test_missing_manufacturer_and_model_only_block_aasx_export(self):
+        p = project()
+        p["asset"].update(manufacturer="", model="")
+        report = aas.assess(p)
+        self.assertFalse(report["can_export"])
+        self.assertTrue(report["can_apply"])
+        self.assertTrue(aas.config_plan(p, {})["can_apply"])
+
+        p["tags"][0]["address"] = ""
+        self.assertFalse(aas.assess(p)["can_apply"])
+        with self.assertRaises(aas.AasError):
+            aas.config_plan(p, {})
+
     def test_roundtrip_preserves_identity_connection_scaling_and_semantics(self):
         p = project()
         p["tags"][0].update(factor=0.1, offset=-2, semantic_id="urn:example:flow")

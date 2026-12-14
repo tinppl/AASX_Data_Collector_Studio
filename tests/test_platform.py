@@ -139,6 +139,70 @@ class PlatformApiTests(unittest.TestCase):
         a = self.call("POST", "assets", {"process_id": p["id"], "name": name})
         return self.call("PUT", "asset", {"project": self.shared, "revision": a["revision"]}, a["id"])
 
+    def test_factory_aasx_intake_restores_identity_and_mapping_without_applying(self):
+        factory = server.api("POST", "/api/assets/factories", {}, {
+            "op": "create-factory", "name": "검증 공장", "company": "검증 기업", "revision": 0,
+        })
+        scope = {"factory": [factory["focus"]]}
+        spec = project()
+        spec["asset"]["location"] = "검증 라인"
+        spec["tags"][0]["factor"] = 0.1
+        upload = {"filename": "mapped.aasx", "content": base64.b64encode(aas.package(spec)).decode()}
+        preview = server.api("POST", "/api/assets/preview", scope, upload)
+        self.assertEqual(preview["shells"][0]["name"], spec["asset"]["name"])
+        self.assertEqual(preview["shells"][0]["mapping_count"], 1)
+        config_before = copy.deepcopy(server.ST.raw)
+        imported = server.api("POST", "/api/assets/workspace", scope, dict(
+            upload, op="import", revision=factory["revision"], selected=[spec["asset"]["aas_id"]],
+        ))
+        equipment = imported["assets"][0]
+        self.assertEqual(equipment["name"], spec["asset"]["name"])
+        for field in ("manufacturer", "model", "serial", "location"):
+            self.assertEqual(equipment["fields"][field], spec["asset"][field])
+        summary = server.api("GET", "/api/platform/processes", scope, None)
+        draft = summary["processes"][0]["assets"][0]
+        draft_scope = dict(scope, id=[draft["id"]])
+        restored = server.api("GET", "/api/platform/asset", draft_scope, None)
+        self.assertEqual(restored["source_equipment_id"], equipment["id"])
+        self.assertEqual(restored["project"], spec)
+        plan = server.api("POST", "/api/platform/plan", draft_scope, {"revision": restored["revision"]})
+        self.assertTrue(plan["can_apply"])
+        self.assertEqual(server.ST.raw, config_before)
+
+    def test_reimport_restores_empty_draft_and_deleted_target_leaves_factory_summary(self):
+        factory = server.api("POST", "/api/assets/factories", {}, {
+            "op": "create-factory", "name": "검증 공장", "company": "검증 기업", "revision": 0,
+        })
+        scope = {"factory": [factory["focus"]]}
+        spec = project()
+        upload = {"op": "import", "filename": "mapped.aasx", "selected": [spec["asset"]["aas_id"]],
+                  "content": base64.b64encode(aas.package(spec)).decode()}
+        # Reproduce an asset imported before the application created connection drafts.
+        with patch.object(platform.Portfolio, "factory_connection"):
+            first = server.api("POST", "/api/assets/workspace", scope,
+                               dict(upload, revision=factory["revision"]))
+        equipment_id = first["focus"]
+        draft_id = server.api("POST", "/api/platform/connection", scope,
+                              {"equipment_id": equipment_id})["id"]
+        draft_scope = dict(scope, id=[draft_id])
+        blank = server.api("GET", "/api/platform/asset", draft_scope, None)
+        self.assertEqual(blank["project"]["tags"], [])
+
+        imported = server.api("POST", "/api/assets/workspace", scope,
+                              dict(upload, revision=first["revision"]))
+        restored = server.api("GET", "/api/platform/asset", draft_scope, None)
+        self.assertEqual(restored["source_equipment_id"], equipment_id)
+        self.assertEqual(restored["project"]["connection"], spec["connection"])
+        self.assertEqual(restored["project"]["tags"], spec["tags"])
+        summary = server.api("GET", "/api/platform/processes", scope, None)
+        self.assertEqual([row["id"] for p in summary["processes"] for row in p["assets"]], [draft_id])
+
+        server.api("POST", "/api/assets/workspace", scope,
+                   {"op": "delete", "id": equipment_id, "revision": imported["revision"]})
+        summary = server.api("GET", "/api/platform/processes", scope, None)
+        self.assertEqual([row for p in summary["processes"] for row in p["assets"]], [])
+        self.assertTrue(server.api("GET", "/api/platform/asset", draft_scope, None)["equipment_missing"])
+
     def test_factory_scope_for_assets_projects_and_source_mapping(self):
         def assets(method, name, body=None, **query):
             return server.api(method, "/api/assets/" + name, {key: [value] for key, value in query.items()}, body)

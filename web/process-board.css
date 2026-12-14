@@ -204,7 +204,7 @@
 :root[data-theme="dark"] :is(.pb-stage,.pb-footer) { --pb-tree:#a4b1c8; --pb-flow:#62d5c4; --pb-read:#c7a9fc; }
 .pb-line,.pb-arrow { fill: none; stroke: var(--pb-flow); stroke-width: 2; }
 .pb-line.tree { stroke: var(--pb-tree); }
-.pb-line.link { stroke: var(--pb-tree); stroke-dasharray: 3 3; }
+.pb-line:is(.link,.bundle) { stroke: var(--pb-tree); stroke-dasharray: 3 3; }
 .pb-line.read { stroke: var(--pb-read); stroke-dasharray: 5 4; }
 .pb-line.faded,.pb-arrow.faded { opacity: .28; }
 .pb-line-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
@@ -214,7 +214,7 @@
   pointer-events: auto;
   padding: 1px 5px;
   min-height: 21px;
-  max-width: 128px;
+  max-width: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -223,7 +223,8 @@
   border-color: var(--pb-flow);
 }
 .equipment button.pb-edge.read { border-color: var(--pb-read); }
-.equipment button.pb-edge:is(.tree,.link) { border-color: var(--pb-tree); }
+.equipment button.pb-edge:is(.tree,.link,.bundle) { border-color: var(--pb-tree); }
+.equipment button.pb-edge[hidden],.pb-links button[hidden] { display: none; }
 .pb-edge.faded { opacity: .48; }
 .pb-edge:hover,.pb-edge:focus-visible { z-index: 3; opacity: 1; }
 .pb-footer,.pb-info-top,.pb-editing {
@@ -242,6 +243,8 @@
 .pb-editing,.pb-results,.pb-edge-detail { padding: 8px; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
 .pb-results { display: flex; flex-wrap: wrap; gap: 6px; max-height: 130px; overflow: auto; }
 .pb-edge-detail button,.board-info details > button { display: block; margin-bottom: 5px; max-width: 100%; white-space: normal; }
+.pb-connection-detail + .pb-connection-detail { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.pb-connection-detail p { overflow-wrap: anywhere; }
 .pb-links { padding: 8px 4px; }
 .pb-links summary { cursor: pointer; }
 .pb-links > div { display: flex; flex-wrap: wrap; gap: 5px; max-height: 160px; overflow: auto; }
@@ -268,6 +271,10 @@
 .equipment:has(.pb-toolbar) :is(button, a):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .equipment:has(.pb-toolbar) .board-modes { margin: 0 0 16px; gap: 8px; }
 .equipment:has(.pb-toolbar) .board-modes a { font-size: 14px; font-weight: 500; border-radius: 8px; min-height: 40px; padding: 8px 16px; }
+.pb-action-group { border-top:1px solid var(--line); margin-top:12px; padding-top:10px; }
+.pb-action-group h3 { margin:0 0 8px; font-size:13px; }
+.pb-action-group > div { display:flex; flex-wrap:wrap; gap:6px; }
+.equipment .pb-action-group :is(button,.btn) { min-height:36px; white-space:normal; }
 .equipment .pb-toolbar { gap: 8px; margin-bottom: 8px; }
 .equipment .pb-toolbar :is(button,input,select) { min-height: 44px; padding: 8px 12px; }
 .equipment:has(.pb-toolbar) .board-layout { margin-top: 16px; }

@@ -19,6 +19,22 @@ class AssetWorkspaceTests(unittest.TestCase):
         self.state = workspace.request(self.temp.name, 'POST', dict(op=op, revision=self.state['revision'], **args))
         return self.state['focus']
 
+    def test_component_confirmation_is_bound_to_the_current_parent(self):
+        original = self.change('create', name='설비 A', kind='PLC')
+        other = self.change('create', name='설비 B', kind='PLC')
+        child = self.change('create', name='장착 부품', kind='일반 자산', parent=original)
+        self.change('confirm-component', id=child, parent=original, confirmed=True)
+        saved = workspace.request(self.temp.name, 'GET', {})
+        self.assertEqual(workspace.asset(saved, child)['confirmed_component_of'], original)
+        self.assertEqual(workspace.asset(saved, child)['kind'], '일반 자산')
+        self.change('confirm-component', id=child, parent=original, confirmed=False)
+        self.assertNotIn('confirmed_component_of', workspace.asset(self.state, child))
+        self.change('confirm-component', id=child, parent=original, confirmed=True)
+        self.change('place', id=child, parent=other)
+        self.assertNotIn('confirmed_component_of', workspace.asset(self.state, child))
+        with self.assertRaisesRegex(ValueError, '상위 설비'):
+            self.change('confirm-component', id=child, parent=original, confirmed=True)
+
     def test_production_flow_crud_loop_review_and_asset_deletion(self):
         start = self.change('create', name='가열기', kind='설비')
         end = self.change('create', name='검사기', kind='설비')
@@ -153,12 +169,21 @@ class AssetWorkspaceTests(unittest.TestCase):
         mapping = dict(id='urn:example:mapping', modelType='Submodel', idShort='Mapping',
                        submodelElements=[dict(idShort='Target', modelType='ReferenceElement',
                                               value=workspace.model_ref([('Submodel', source['id'])]))])
-        for model in (source, mapping):
+        software = workspace.make_asset('Software', 'Software')
+        software_shell = workspace.shell_for(software)
+        env['assetAdministrationShells'].append(software_shell)
+        deployment = dict(id='urn:example:deployment', modelType='Submodel', idShort='SoftwareDeployment',
+                          submodelElements=[dict(idShort='Software', modelType='ReferenceElement',
+                            value=workspace.model_ref([('AssetAdministrationShell', software['shell'])]))])
+        broken = dict(id='urn:example:broken', modelType='Submodel', idShort='Broken',
+                      submodelElements=[dict(idShort='Target', modelType='ReferenceElement',
+                        value=workspace.model_ref([('AssetAdministrationShell','urn:example:unavailable')]))])
+        for model in (source, mapping, deployment, broken):
             env['submodels'].append(model)
             env['assetAdministrationShells'][0]['submodels'].append(workspace.model_ref([('Submodel',model['id'])]))
         raw = dict(filename='fixture.aasx', content=base64.b64encode(aas.pack_environment(env,{},{})).decode())
         preview = workspace.preview(raw)
-        rows = preview['shells']
+        rows = [row for row in preview['shells'] if row['id'] != software['shell']]
         self.assertTrue(rows[1]['component'])
         self.assertEqual(rows[1]['parent'],root)
         with tempfile.TemporaryDirectory() as folder:
@@ -168,9 +193,14 @@ class AssetWorkspaceTests(unittest.TestCase):
             self.assertEqual(len(state['assets']), 2)
             args = dict(revision=2, id=root, source=preview['sha'])
             options = workspace.request(folder,'POST',dict(args, op='source-options'))['options']
-            self.assertEqual(len(options), 2)
-            with self.assertRaisesRegex(ValueError, 'Source'):
-                workspace.request(folder,'POST',dict(args, op='export', models=[mapping['id']]))
-            result = workspace.request(folder,'POST',dict(args, op='export', models=[m['id'] for m in options]))
+            by_id = {m['id']: m for m in options}
+            self.assertEqual(by_id[mapping['id']]['dependencies'], ['Source'])
+            self.assertEqual(by_id[deployment['id']]['assets'], [software_shell['idShort']])
+            self.assertEqual(by_id[broken['id']]['missing'], ['urn:example:unavailable'])
+            with self.assertRaisesRegex(ValueError, 'urn:example:unavailable'):
+                workspace.request(folder,'POST',dict(args, op='export', models=[broken['id']]))
+            result = workspace.request(folder,'POST',dict(args, op='export',
+                                          models=[mapping['id'], deployment['id']]))
             restored = workspace.preview(dict(filename='out.aasx', content=result['content']))
-            self.assertEqual(len(restored['submodels']), 3)
+            self.assertEqual(len(restored['submodels']), 4)
+            self.assertIn(software['shell'], {row['id'] for row in restored['shells']})

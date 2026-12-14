@@ -133,14 +133,22 @@ class Portfolio:
         self.write(doc)
         return record
 
-    def factory_connection(self, factory, equipment):
+    def factory_connection(self, factory, equipment, imported_project=None):
         doc = self.load()
         processes = {pid: item for pid, item in doc["processes"].items()
                      if item.get("factory_id") == factory["id"]}
+        drafts = [row for row in doc["assets"].values()
+                  if row["process_id"] in processes and row.get("equipment_id") == equipment["id"]]
+        if imported_project and len(drafts) == 1:
+            draft = drafts[0]
+            project = draft["project"]
+            if (not draft.get("source_equipment_id") and not project["tags"]
+                    and project["connection"] == aas.initial_project()["connection"]):
+                return {"id": self.save_asset(draft["id"], imported_project, draft["revision"],
+                                              equipment, equipment["id"])["id"]}
         choices = [{"id": row["id"], "name": processes[row["process_id"]]["name"] + " · " + ", ".join(t.get("label") or t["name"] for t in row["project"]["tags"][:2]),
                     "tags": len(row["project"]["tags"])}
-                   for row in doc["assets"].values()
-                   if row["process_id"] in processes and row.get("equipment_id") == equipment["id"]]
+                   for row in drafts]
         if len(choices) == 1:
             return {"id": choices[0]["id"]}
         if choices:
@@ -150,9 +158,10 @@ class Portfolio:
             default = self.create_process({"name": "공장 데이터 연결", "customer": factory["company"],
                                            "factory": factory["name"]}, factory["id"], doc)
             default["factory_workspace"] = True
-        return {"id": self.create_asset(default["id"], equipment["name"], equipment, doc)["id"]}
+        return {"id": self.create_asset(default["id"], equipment["name"], equipment, doc,
+                                        imported_project)["id"]}
 
-    def create_asset(self, pid, name, equipment=None, doc=None):
+    def create_asset(self, pid, name, equipment=None, doc=None, imported_project=None):
         if doc is None:
             doc = self.load()
         self.find(doc, "processes", pid)
@@ -163,13 +172,15 @@ class Portfolio:
         if len(doc["assets"]) >= 1000:
             raise aas.AasError("현재 로컬 저장소는 설비 1000개까지 지원합니다.")
         name = text({"name": name}, "name", True, 500 if equipment else 200)
-        project = aas.initial_project()
+        project = copy.deepcopy(imported_project) if imported_project else aas.initial_project()
         project["asset"]["name"] = name
         aid = new_id()
         record = {"id": aid, "process_id": pid, "project": project, "revision": new_id(),
                   "updated_at": aas.stamp(), "source": None}
         if equipment:
             record["equipment_id"] = equipment["id"]
+            if imported_project:
+                record["source_equipment_id"] = equipment["id"]
             self.use_equipment_identity(record, equipment)
             record["project"] = aas.normalize(record["project"])
         doc["assets"][aid] = record
@@ -290,6 +301,8 @@ class Portfolio:
                 if asset["process_id"] != process["id"]:
                     continue
                 item = equipment.get(asset.get("equipment_id")) if equipment is not None else None
+                if factory_id and equipment is not None and asset.get("equipment_id") and item is None:
+                    continue
                 report = aas.assess(asset["project"])
                 binding = "aas_" + hashlib.sha256(asset["id"].encode()).hexdigest()[:12]
                 # Migration also recognizes the old single-draft binding.

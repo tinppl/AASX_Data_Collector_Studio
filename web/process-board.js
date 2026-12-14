@@ -1,21 +1,54 @@
 'use strict';
 
 window.isProcessLine = asset => /(?:라인|line)$/i.test(asset.kind);
-window.isBoardMountedSensor = (asset,parent) => Boolean(parent && !window.isProcessLine(parent) &&
-  (/(?:센서|sensor)$/i.test(asset.kind) ||
-    (asset.kind==='일반 자산' && /(?:센서|sensor)$/i.test(asset.name.trim()))));
+const isSensorRole = asset => /(?:센서|\bsensor)$/i.test(asset.kind.trim());
+const isModuleRole = asset => /(?:모듈|\bmodule|^CPU|^I\/O|^전원)$/i.test(asset.kind.trim());
+
+function isMountedOnEquipment(asset, parent) {
+  return Boolean(parent && asset.parent === parent.id && !window.isProcessLine(parent));
+}
+
+window.isBoardMountedSensor = (asset,parent) => isMountedOnEquipment(asset,parent) && isSensorRole(asset);
+window.isBoardComponent = (asset,parent) => isMountedOnEquipment(asset,parent) &&
+  !window.isProcessLine(asset) &&
+  (isModuleRole(asset) || isSensorRole(asset) || asset.confirmed_component_of===parent.id);
+
+function isCompactComponent(asset, parent, separateSensors) {
+  return window.isBoardComponent(asset,parent) &&
+    !(isSensorRole(asset) && separateSensors.has(asset.id));
+}
+
+function bundleBoardConnections(edges, cardOf) {
+  const pairs = new Map();
+  for (const edge of edges) {
+    if (edge.kind==='tree') continue;
+    const pair = [cardOf(edge.from),cardOf(edge.to)].sort();
+    if (pair[0]===pair[1]) continue;
+    const key = JSON.stringify(pair);
+    if (!pairs.has(key)) pairs.set(key,[]);
+    pairs.get(key).push(edge);
+  }
+  const bundled = new Map();
+  for (const members of pairs.values()) {
+    if (members.length<2) continue;
+    const first=members[0];
+    const keys=[cardOf(first.from),cardOf(first.to)];
+    const ends=keys.map(key=>{
+      const endpoints=new Set(members.map(edge=>cardOf(edge.from)===key?edge.from:edge.to));
+      return endpoints.size===1?[...endpoints][0]:key;
+    });
+    const edge={kind:'bundle',from:ends[0],to:ends[1],label:'연결 '+members.length+'건',members};
+    members.forEach((item,index)=>bundled.set(item,index===0?edge:null));
+  }
+  return edges.flatMap(edge=>bundled.has(edge)?bundled.get(edge)||[]:edge);
+}
 
 window.ProcessBoardGraph = function (host, options) {
   const {h} = PC;
   const {assets, flows, links, drafts, state, mode, matches, path, select, edgeSelect, collapse} = options;
   const width = 216, height = 72, stepX = 246, margin = 40;
   const isSmall = a => /(?:CPU|I\/O|센서|sensor|모듈|module|^전원$)/i.test(a.kind);
-  const moduleType = /^(CPU|I\/O|입력\s*모듈|출력\s*모듈|입출력\s*모듈|통신\s*모듈|전원(?:\s*모듈)?|랙|확장\s*랙)$/i;
-  const isSlotComponent = (a,parent) =>
-    (moduleType.test(a.kind) || (a.kind==='일반 자산' && moduleType.test(a.name.trim()))) &&
-    (/^(PLC|랙|확장\s*랙)$/i.test(parent.kind) || Boolean(a.slot));
-  const isCompactComponent = (a,parent) => isSlotComponent(a,parent) ||
-    (window.isBoardMountedSensor(a,parent) && !state.separateSensors.has(a.id));
+  const inParentCard = (asset,parent) => isCompactComponent(asset,parent,state.separateSensors);
   const byId = new Map(assets.map(a => [a.id, a]));
   const children = new Map();
   for (const a of assets) {
@@ -60,10 +93,10 @@ window.ProcessBoardGraph = function (host, options) {
     const shown = [];
     const direct=children.get(a.id)||[];
     const expanded=exposed && Boolean(matches || state.expanded.has(a.id) ||
-      (!state.collapsedSlots.has(a.id) && direct.some(child=>child.slot && isSlotComponent(child,a))));
+      (!state.collapsedSlots.has(a.id) && direct.some(child=>child.slot && inParentCard(child,a))));
     for (const child of direct) {
       if(matches&&!matches.has(child.id)) continue;
-      if(isCompactComponent(child,a)){
+      if(inParentCard(child,a)){
         if(expanded)shown.push(child);
         reveal(child,group,host,expanded);
       }else{
@@ -97,11 +130,12 @@ window.ProcessBoardGraph = function (host, options) {
     if (!item) return null;
     const inside = anchor(id);
     const parent=byId.get(item.parent);
-    if(inside && (!matches || visible.has(id) || (parent && isCompactComponent(item,parent))))return inside;
+    if(inside && (!matches || visible.has(id) || inParentCard(item,parent)))return inside;
     external.add(id);
     return id;
   }
-  const edges = [], valuesByNode = new Map(), unassigned = new Map();
+  let edges = [];
+  const valuesByNode = new Map(), unassigned = new Map();
   const mappings = new Map(), hiddenFlows = new Map(), ownReads = new Map();
   if (mode === 'overview' || mode === 'flow') {
     for (const flow of flows) {
@@ -118,16 +152,17 @@ window.ProcessBoardGraph = function (host, options) {
   if (['overview','structure'].includes(mode)) {
     for(const child of assets){
       const parent=byId.get(child.parent);
-      if(!parent || !visible.has(child.id) || !visible.has(parent.id) ||
+      if(!parent || !visible.has(child.id) ||
         window.isProcessLine(parent) || compactIn.has(child.id)) continue;
-      edges.push({kind:'tree',from:parent.id,to:child.id,label:'장착'});
+      const from=anchor(parent.id);
+      if(from)edges.push({kind:'tree',from,to:child.id,parentId:parent.id,label:'장착'});
     }
   }
   if (['overview','measure'].includes(mode)) {
     for(const link of links){
       if(!anchor(link.a) && !anchor(link.b)) continue;
       const from=endpoint(link.a), to=endpoint(link.b);
-      if(from && to && from!==to)edges.push({kind:'link',from,to,label:link.kind,link});
+      if(from && to)edges.push({kind:'link',from,to,label:link.kind,link});
     }
   }
   for (const d of drafts || []) {
@@ -152,10 +187,35 @@ window.ProcessBoardGraph = function (host, options) {
   for (const edge of mappings.values()) {
     edges.push({...edge, label:edge.values.length + '개'});
   }
+  // Layout still uses the individual production flows, even when their lines are bundled.
+  const flowEdges = edges.filter(edge => edge.kind === 'flow');
+  const cardOf = id => compactIn.get(id)||id;
+  edges = bundleBoardConnections(edges,cardOf);
+  function actualEnds(edge) {
+    if(edge.link)return [[edge.link.a,edge.link.start],[edge.link.b,edge.link.end]];
+    if(edge.flow)return [[edge.flow.from],[edge.flow.to]];
+    if(edge.kind==='tree')return [[edge.parentId],[edge.to]];
+    if(edge.kind==='read')return edge.values.flatMap(({d})=>[[d.equipment_id],[d.source_equipment_id]]);
+    return [[edge.from],[edge.to]];
+  }
+  const foldedByCard=new Map(), foldedByEdge=new Map();
+  for(const edge of edges){
+    if(edge.kind==='tree')continue;
+    for(const [id,port] of (edge.members||[edge]).flatMap(actualEnds)){
+      const owner=anchor(id);
+      if(!owner||owner===id||visible.has(id)||external.has(id))continue;
+      const label=[byId.get(id).name,port].filter(Boolean).join(' · ');
+      const card=cardOf(owner);
+      if(!foldedByCard.has(card))foldedByCard.set(card,new Set());
+      if(!foldedByEdge.has(edge))foldedByEdge.set(edge,new Set());
+      foldedByCard.get(card).add(label);
+      foldedByEdge.get(edge).add(label);
+    }
+  }
+  const edgeText = edge => [edge.label,...(foldedByEdge.get(edge)||[])].join(' · ');
   if (external.size) groups.push({root:null, title:'다른 범위의 장치', items:[...external].map(id => byId.get(id))});
 
   const layers = new Map();
-  const flowEdges = edges.filter(edge => edge.kind === 'flow');
   const incoming = new Map(), next = new Map();
   for (const edge of flowEdges) {
     incoming.set(edge.to, (incoming.get(edge.to) || 0) + 1);
@@ -223,16 +283,18 @@ window.ProcessBoardGraph = function (host, options) {
   const btn = (name, action, attrs={}) => h('button',{type:'button',onclick:action,...attrs},name);
   const zoomLabel = h('output',{},'100%');
   const mini = h('button',{type:'button',class:'pb-mini',hidden:true,'aria-label':'미니맵 · 전체 맞춤',onclick:()=>fit()});
-  const connections = h('details',{class:'pb-links',hidden:!edges.length},
-    h('summary',{},'표시된 연결 ' + edges.length + '건'),
-    h('div',{},edges.map(edge => btn(byId.get(edge.from).name+' · '+edge.label+' · '+byId.get(edge.to).name,
-      () => edgeSelect(edge)))));
+  let selectedId=state.id;
+  const showEdge=edge=>edge.kind!=='tree'||[edge.from,edge.parentId,edge.to].includes(selectedId);
+  const connectionCount=h('summary');
+  const connectionButtons=edges.map(edge=>btn(byId.get(edge.from).name+' · '+edgeText(edge)+' · '+byId.get(edge.to).name,
+    ()=>edgeSelect(edge)));
+  const connections = h('details',{class:'pb-links'},connectionCount,h('div',{},connectionButtons));
   const camera = saved.camera && ['x','y','scale'].every(k=>Number.isFinite(saved.camera[k])) ?
     {...saved.camera} : {x:0,y:0,scale:1};
   const footer = h('div',{class:'pb-footer'},
     h('div',{class:'pb-legend'},h('span',{class:'tree'},'그룹 · 소속'),
       ['flow','overview'].includes(mode)?h('span',{class:'flow'},'생산 흐름 →'):null,
-      ['overview','structure'].includes(mode)?h('span',{class:'tree'},'장착'):null,
+      ['overview','structure'].includes(mode)?h('span',{class:'tree'},'선택한 설비의 장착'):null,
       ['overview','measure'].includes(mode)?h('span',{class:'link'},'등록된 별도 연결'):null,
       ['measure','overview'].includes(mode)?h('span',{class:'read'},'읽는 장치'):null),
     h('div',{class:'pb-actions'},btn('−',()=>zoom(0.85),{'aria-label':'축소'}),zoomLabel,
@@ -283,8 +345,8 @@ window.ProcessBoardGraph = function (host, options) {
     const arrow = document.createElementNS(svg.namespaceURI,'path');
     arrow.setAttribute('class','pb-arrow');
     svg.append(line,arrow,hit);
-    const label = btn(edge.label,()=>edgeSelect(edge),{class:'pb-edge '+edge.kind,
-      'aria-label':byId.get(edge.from).name+' '+edge.label+' '+byId.get(edge.to).name});
+    const title=byId.get(edge.from).name+' · '+edgeText(edge)+' · '+byId.get(edge.to).name;
+    const label = btn(edgeText(edge),()=>edgeSelect(edge),{class:'pb-edge '+edge.kind,title,'aria-label':title});
     contextFor(hit,{edge});
     contextFor(label,{edge});
     labels.append(label);
@@ -294,13 +356,16 @@ window.ProcessBoardGraph = function (host, options) {
     const control=btn('',()=>select(a.id),{class:kind,'data-equipment':a.id,title:path(a),
       'aria-pressed':String(a.id===state.id)});
     if (kind==='pb-choose') {
-      control.append(h('small',{},external.has(a.id)?a.kind+' · '+byId.get(rootOf.get(a.id)).name:a.kind),
-        h('strong',{},a.name),h('small',{},summary));
+      const parent=byId.get(a.parent);
+      const mounted=parent&&!window.isProcessLine(parent)?'장착 · '+parent.name:'';
+      const endpoints=[...(foldedByCard.get(a.id)||[])].join(', ');
+      const details=[endpoints,summary].filter(Boolean).join(' · ');
+      control.append(h('small',{},mounted|| (external.has(a.id)?a.kind+' · '+byId.get(rootOf.get(a.id)).name:a.kind)),
+        h('strong',{},a.name),h('small',{title:details},details));
     } else {
       control.append(h('strong',{},a.name));
       if(kind==='pb-component-label'){
-        const location=window.isBoardMountedSensor(a,byId.get(a.parent)) ?
-          (a.slot||'세부 위치 미기록') : (a.slot?'슬롯 '+a.slot:'슬롯 미지정');
+        const location=a.slot ? '장착 위치 '+a.slot : '세부 위치 미기록';
         control.append(h('small',{},location+' · '+a.kind));
       }
     }
@@ -308,7 +373,7 @@ window.ProcessBoardGraph = function (host, options) {
     return control;
   }
   function componentPanel(a, card, depth=0) {
-    const count=children.get(a.id)?.filter(child=>isCompactComponent(child,a)).length;
+    const count=children.get(a.id)?.filter(child=>inParentCard(child,a)).length;
     if (!count || external.has(a.id)) return null;
     const nested=compactChildren.get(a.id)||[];
     const expanded=Boolean(nested.length);
@@ -446,7 +511,7 @@ window.ProcessBoardGraph = function (host, options) {
     if (!node) return null;
     const container=relativeRect(owner===id && node.card.classList.contains('pb-band')?node.mark:node.card);
     const button=relativeRect(node.choose);
-    return {...container,centerY:button.y+button.h/2};
+    return {...container,centerY:button.y+button.h/2,sideOnly:owner!==id};
   }
   function transform() {
     plane.style.transform = 'translate('+camera.x+'px,'+camera.y+'px) scale('+camera.scale+')';
@@ -494,21 +559,28 @@ window.ProcessBoardGraph = function (host, options) {
     const obstacles=[...new Set([...nodes.values()].map(node=>node.card))]
       .filter(card=>card.classList.contains('pb-card')).map(relativeRect);
     const occupiedLabels=[];
+    let count=0;
     for (const [index,{edge,line,arrow,label,hit}] of edgeNodes.entries()) {
+      const shown=showEdge(edge);
+      connectionButtons[index].hidden=!shown;
+      if(shown)count++;
       const a=ports.get(edge.from), b=ports.get(edge.to);
-      const points=routed(a,b,obstacles,index);
+      const points=shown&&a&&b&&cardOf(edge.from)!==cardOf(edge.to)?routed(a,b,obstacles,index):[];
       const path=points.map(([x,y],i)=>(i?'L':'M')+x+' '+y).join(' ');
       line.setAttribute('d',path);
       hit.setAttribute('d',path);
       arrow.setAttribute('d',edge.kind==='flow'&&points.length?arrowPath(points):'');
-      const spot=labelPosition(points,label,[...obstacles,...occupiedLabels]);
-      label.style.visibility=spot?'':'hidden';
+      label.hidden=!points.length;
+      const spot=points.length&&labelPosition(points,label,[...obstacles,...occupiedLabels]);
+      label.hidden=!spot;
       if(spot){
         position(label,spot);
         occupiedLabels.push({x:spot.x-label.offsetWidth/2,y:spot.y-label.offsetHeight/2,
           w:label.offsetWidth,h:label.offsetHeight});
       }
     }
+    connections.hidden=!count;
+    connectionCount.textContent='연결 '+count+'건';
     const ratio = Math.min(118/(all.w+20),64/(all.h+20));
     mini.replaceChildren(...[...positions.values()].map(p=>{
       const dot=h('i');
@@ -520,12 +592,11 @@ window.ProcessBoardGraph = function (host, options) {
   }
   function routed(a,b,obstacles,index,lane=10+(index%4)*3){
     function ports(r){
-      const y=Math.min(r.y+r.h-6,Math.max(r.y+6,r.centerY+(index%5-2)*5));
+      const y=Math.min(r.y+r.h-6,Math.max(r.y+6,r.centerY+(r.sideOnly?0:(index%5-2)*5)));
       const x=r.x+r.w/2+(index%5-2)*6;
-      return [
-        [[r.x,y],[r.x-lane,y]],[[r.x+r.w,y],[r.x+r.w+lane,y]],
-        [[x,r.y],[x,r.y-lane]],[[x,r.y+r.h],[x,r.y+r.h+lane]]
-      ];
+      const sides=[[[r.x,y],[r.x-lane,y]],[[r.x+r.w,y],[r.x+r.w+lane,y]]];
+      if(!r.sideOnly)sides.push([[x,r.y],[x,r.y-lane]],[[x,r.y+r.h],[x,r.y+r.h+lane]]);
+      return sides;
     }
     function clear([x,y],[u,v],skip){
       return obstacles.every(r=>r===skip || Math.max(x,u)<r.x-4 || Math.min(x,u)>r.x+r.w+4 ||
@@ -715,6 +786,10 @@ window.ProcessBoardGraph = function (host, options) {
       if(point){recordPosition(id,{x:Math.max(24,point.x),y:Math.max(44,point.y)});save();}
     },
     update(id, source, selectedEdge) {
+      if(selectedId!==id){
+        selectedId=id;
+        paint();
+      }
       const peers=new Set(edges.filter(edge=>edge.from===id||edge.to===id)
         .map(edge=>edge.from===id?edge.to:edge.from));
       for (const [key,{mark,choose}] of nodes) {

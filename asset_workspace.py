@@ -11,6 +11,7 @@ from pathlib import Path
 
 import aas_service as aas
 import asset_exchange
+from platform_service import Portfolio
 
 FIELDS = ('manufacturer', 'model', 'serial', 'location', 'spec', 'document', 'protocol',
           'address', 'datatype', 'unit', 'signal', 'target', 'collectionScope')
@@ -83,6 +84,8 @@ def place(state, item, parent, slot):
     old = asset(state, item['parent'])['name'] if item['parent'] else '독립'
     dest = asset(state, parent)['name'] if parent else '독립'
     if (item['parent'], item['slot']) != (parent, slot):
+        if item['parent'] != parent:
+            item.pop('confirmed_component_of', None)
         record(state, item, f"{old} {item['slot']} → {dest} {slot}".strip())
         for link in state['links']:
             if item['id'] in (link['a'], link['b']):
@@ -261,12 +264,13 @@ def read_plc_example(env, by_id, shell_ids, connections, warnings):
                     warnings.append('포트 연결 끝점 확인 필요 · ' + group.get('idShort',''))
 
 
-def preview(body):
+def preview(body, include_project=False):
     info = aas.inspect_upload(body.get('filename'), body.get('content'), preserve_all=True)
     env = (info['preserved'] or {}).get('environment', {})
     rows = info['shells']
     by_id = {r['asset_id']: r for r in rows if r['asset_id']}
     profiles = {m['id']: m for m in env.get('submodels', []) if REGISTER in meaning(m)}
+    project = info['project']
     for shell, row in zip(env.get('assetAdministrationShells', []), rows):
         row['assetKind'] = shell['assetInformation'].get('assetKind', 'Instance')
         row['name'] = display_name(shell, row['name'])
@@ -278,6 +282,17 @@ def preview(body):
                                        if e.get('modelType') == 'Property'
                                        and e.get('idShort') in (*PUBLIC_FIELDS, 'kind', 'slot')
                                        and isinstance(e.get('value'), str) and len(e['value']) <= 4096}
+        if project and project['asset']['aas_id'] == row['id']:
+            identity = project['asset']
+            row['fallback_name'] = row['name']
+            row['name'] = identity['name'] or row['name']
+            fields = {key: identity[key] for key in ('manufacturer', 'model', 'serial', 'location')
+                      if identity[key]}
+            row['registration'] = {**fields, **row.get('registration', {})}
+            if row['assetKind'] == 'Instance':
+                row['mapping_count'] = len(project['tags'])
+                if include_project and project['tags']:
+                    row['project'] = project
     warnings = []
     for sm in env.get('submodels', []):
         if HS + '1/1/Submodel' not in meaning(sm):
@@ -350,6 +365,13 @@ def update(state, body, db, import_info=None):
                 raise ValueError('기존 AAS와 자산 식별자가 충돌합니다.')
             if matches:
                 item = matches[0]
+                if 'fallback_name' in row:
+                    if info['sha'] in item['sources'] and item['name'] == row['fallback_name']:
+                        item['name'] = row['name']
+                    for key in ('manufacturer', 'model', 'serial', 'location'):
+                        value = row['registration'].get(key)
+                        if value and not item['fields'].get(key):
+                            item['fields'][key] = value
             else:
                 profile = row.get('registration', {})
                 item = make_asset(row['name'] or '가져온 자산', profile.get('kind') or '일반 자산',
@@ -444,6 +466,16 @@ def update(state, body, db, import_info=None):
         record(state, item, kind + ' · ' + values['name'])
     elif op == 'place':
         place(state, item, body.get('parent',''), body.get('slot',''))
+    elif op == 'confirm-component':
+        parent = item['parent']
+        confirmed = body.get('confirmed')
+        if not parent or parent != body.get('parent') or type(confirmed) is not bool:
+            raise ValueError('현재 상위 설비와 장착 관계를 다시 확인하세요.')
+        if confirmed:
+            item['confirmed_component_of'] = parent
+        else:
+            item.pop('confirmed_component_of', None)
+        record(state, item, '장착 구성품 확인' if confirmed else '장착 구성품 확인 취소')
     elif op == 'replace':
         other = asset(state, body.get('replacement'))
         if other == item or not item['parent'] or other['parent']:
@@ -594,7 +626,7 @@ def change_flow(state, view, body):
     return start['id']
 
 
-def change_assets(state, view, body, db, factory_id):
+def change_assets(state, view, body, db, factory_id, import_info=None):
     op = body.get('op')
     if op in ('save-flow', 'remove-flow'):
         return change_flow(state, view, body)
@@ -614,7 +646,7 @@ def change_assets(state, view, body, db, factory_id):
                                     if link is view['links'][index]))
     info = None
     if op == 'import':
-        info = preview(body)
+        info = import_info
         chosen = body.get('selected', [])
         for row in info['shells']:
             if row['id'] in chosen and any(
@@ -682,11 +714,22 @@ def request(data, method, body, source=None, attachment=None, factory_id='', dir
                     parts.update(extra)
                     mime.update(extra_mime)
                 return dict(content=base64.b64encode(aas.pack_environment(env, parts, mime)).decode('ascii'))
+            intake = (preview(body, include_project=True)
+                      if not directory and body.get('op') == 'import' else None)
             focus = (change_factory(state, body) if directory else
-                     change_assets(state, view, body, db, factory_id))
+                     change_assets(state, view, body, db, factory_id, intake))
             revision += 1
             db.execute('INSERT OR REPLACE INTO workspace VALUES(1,?,?)',
                        (revision, json.dumps(state, ensure_ascii=False)))
+            if factory and intake:
+                mapped = [row for row in intake['shells']
+                          if row['id'] in body['selected'] and row.get('project')]
+                if mapped:
+                    # A draft must reference an asset already committed to this factory.
+                    db.commit()
+                    store = Portfolio(data)
+                    for row in mapped:
+                        store.factory_connection(factory, asset(state, row['asset_id']), row['project'])
         if directory:
             return dict(factories=state.get('factories', []), focus=focus, revision=revision)
         view = in_factory(state, factory_id)
