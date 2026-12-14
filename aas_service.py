@@ -7,6 +7,7 @@ import base64
 import copy
 import hashlib
 import io
+import ipaddress
 import json
 import math
 import os
@@ -121,6 +122,17 @@ def iri(value):
     return bool(value and re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", value) and not re.search(r"\s", value))
 
 
+def valid_host(host):
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]+", host):
+        return False
+    if ":" in host or re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", host):
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return False
+    return True
+
+
 def assess(raw):
     p = normalize(raw)
     a, c = p["asset"], p["connection"]
@@ -142,7 +154,7 @@ def assess(raw):
     if not supported:
         issue("blocker", "connection.protocol", "현재 통신 방식으로 수집 설정을 만들 수 없습니다.",
               "Modbus TCP 또는 LS XGT를 확인하거나 호환 게이트웨이를 검토하세요.")
-    if not c["host"] or not re.fullmatch(r"[A-Za-z0-9_.:-]+", c["host"]):
+    if not valid_host(c["host"]):
         issue("blocker", "connection.host", "장치의 IP/호스트 주소가 필요합니다.", "현장 담당자에게 주소를 확인하세요. 파일 업로드 시 자동 접속하지 않습니다.")
     if c["ethernet"] != "yes":
         issue("blocker", "connection.ethernet", "Ethernet 사용 가능 여부가 확인되지 않았습니다.", "CPU 내장 포트와 기존 통신 모듈을 먼저 확인하세요.")

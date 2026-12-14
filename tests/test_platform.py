@@ -7,7 +7,7 @@ import os
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import aas_service as aas
 import platform_service as platform
@@ -168,6 +168,47 @@ class PlatformApiTests(unittest.TestCase):
         plan = server.api("POST", "/api/platform/plan", draft_scope, {"revision": restored["revision"]})
         self.assertTrue(plan["can_apply"])
         self.assertEqual(server.ST.raw, config_before)
+
+    def test_draft_read_checks_scope_revision_and_selected_mapping_only(self):
+        factory = server.api("POST", "/api/assets/factories", {}, {
+            "op": "create-factory", "name": "검증 공장", "company": "검증 기업", "revision": 0,
+        })
+        scope = {"factory": [factory["focus"]]}
+        spec = project()
+        upload = {"filename": "mapped.aasx", "content": base64.b64encode(aas.package(spec)).decode()}
+        server.api("POST", "/api/assets/workspace", scope, dict(
+            upload, op="import", revision=factory["revision"], selected=[spec["asset"]["aas_id"]],
+        ))
+        asset = server.api("GET", "/api/platform/processes", scope, None)["processes"][0]["assets"][0]
+        scope["id"] = [asset["id"]]
+        spec["tags"] = [dict(spec["tags"][0], type="u16", factor=2, offset=1),
+                        dict(name="Unmapped", label="미완성", address="", type="")]
+        config_before = copy.deepcopy(server.ST.raw)
+        client = Mock()
+        client.read.return_value = [7]
+        with patch.object(server, "make_client", return_value=client) as make_client:
+            saved = server.api("PUT", "/api/platform/asset", scope, {
+                "project": spec, "revision": asset["revision"],
+            })
+            body = {"revision": saved["revision"], "tag": "FlowRate", "draft": True}
+            with self.assertRaises(server.ApiError):
+                server.api("POST", "/api/platform/read", scope, dict(body, revision=asset["revision"]))
+            with self.assertRaises(server.ApiError):
+                server.api("POST", "/api/platform/read", {"id": scope["id"]}, body)
+            with self.assertRaises(server.ApiError):
+                server.api("POST", "/api/platform/read", scope, dict(body, tag="Unmapped"))
+            with self.assertRaises(server.ApiError):
+                server.api("POST", "/api/platform/read", scope, dict(body, draft=False))
+            make_client.assert_not_called()
+            with patch.object(server, "_trace", return_value={}):
+                result = server.api("POST", "/api/platform/read", scope, body)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["value"], 15)
+            self.assertEqual(make_client.call_args.args[0]["host"], "127.0.0.1")
+            client.read.assert_called_once_with("holding", 0, 1)
+            client.close.assert_called_once()
+        self.assertEqual(server.ST.raw, config_before)
+        self.assertIsNone(server.ST.runner)
 
     def test_reimport_restores_empty_draft_and_deleted_target_leaves_factory_summary(self):
         factory = server.api("POST", "/api/assets/factories", {}, {

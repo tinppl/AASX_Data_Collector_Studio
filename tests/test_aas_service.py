@@ -40,6 +40,19 @@ def repack(data, edit):
 
 
 class AasTests(unittest.TestCase):
+    def test_review_reports_invalid_ip_at_host_field(self):
+        p = project()
+        for host in ("999.0.0.1", "bad ip", "2001:::1"):
+            with self.subTest(host=host):
+                p["connection"]["host"] = host
+                report = aas.assess(p)
+                self.assertFalse(report["can_apply"])
+                self.assertIn("connection.host", [issue["field"] for issue in report["issues"]])
+        for host in ("127.0.0.1", "::1", "plc-1.example", "PLC_01"):
+            with self.subTest(host=host):
+                p["connection"]["host"] = host
+                self.assertTrue(aas.assess(p)["can_apply"])
+
     def test_missing_manufacturer_and_model_only_block_aasx_export(self):
         p = project()
         p["asset"].update(manufacturer="", model="")

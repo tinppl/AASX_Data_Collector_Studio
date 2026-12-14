@@ -324,9 +324,9 @@ def test_device(spec):
         client.close()
 
 
-def test_tag(body):
+def test_tag(body, device=None):
     spec = body.get("tag") or {}
-    dev = ST.cfg["devices"].get(spec.get("device"))
+    dev = device if device is not None else ST.cfg["devices"].get(spec.get("device"))
     if dev is None:
         raise ApiError("장치를 선택하세요")
     driver = dev.get("driver", "modbus_tcp")
@@ -605,6 +605,15 @@ def api(method, path, query, body):
                     if record.get("equipment_id"):
                         equipment = workspace_equipment(record["equipment_id"], factory_id=factory_id)
                         store.use_equipment_identity(record, equipment)
+                    if path == "/api/platform/read" and body.get("draft") is True:
+                        draft = record["project"]
+                        tag = next((tag for tag in draft["tags"] if tag["name"] == body.get("tag")), None)
+                        if tag is None:
+                            raise ApiError("이 설비에서 읽을 값을 선택하세요.")
+                        # Validate the selected mapping independently of unfinished sibling tags.
+                        additions = aas.config_plan(dict(draft, tags=[tag]), {})["additions"]
+                        return test_tag({"tag": next(iter(additions["tags"].values()))},
+                                        device=next(iter(additions["devices"].values())))
                     preview_basis = [ST.raw, record["project"]["asset"]] if record.get("equipment_id") else ST.raw
                     config_sha = hashlib.sha256(json.dumps(preview_basis, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
                     scope = record.get("binding_scope", record["id"])
@@ -620,6 +629,7 @@ def api(method, path, query, body):
                         return test_tag({"tag": tag})
                     plan["config_revision"] = config_sha
                     if path == "/api/platform/plan":
+                        plan["running"] = bool(ST.runner and ST.runner.running)
                         return plan
                     if ST.runner and ST.runner.running:
                         raise ApiError("수집을 중지한 뒤 설정을 적용하세요.", 409)
