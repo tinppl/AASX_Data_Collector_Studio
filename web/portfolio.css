@@ -12,7 +12,7 @@
 .factory-bar, .factory-page { margin-inline: auto; width: min(100%, 1240px); }
 .factory-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 0; }
 .factory-bar .btn, .factory-page .btn { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
-.factory-bar a:first-child { margin-right: auto; font-weight: 700; }
+.factory-bar > a:first-child { margin-right: auto; font-weight: 700; }
 .factory-bar [aria-current="page"] { border-color: currentColor; font-weight: 700; }
 .factory-page { padding: clamp(18px, 4vw, 42px) 0; }
 .factory-head, .factory-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
@@ -28,7 +28,7 @@
 .factory-bar .btn, .factory-page .btn { text-decoration: none; }
 .studio-factory-connection .portfolio-context > div { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .studio-factory-connection .studio-workspace-head { margin-bottom: 12px; }
-@media (max-width: 600px) { .factory-bar a:first-child { flex-basis: 100%; justify-content: flex-start; } }
+@media (max-width: 600px) { .factory-bar > a:first-child { flex-basis: 100%; justify-content: flex-start; } }
 @media (max-width: 640px) { .factory-overview { grid-template-columns: 1fr; } }
 
 .factory-bar {display:grid;grid-template-columns:minmax(0,1fr) repeat(4,auto);align-items:stretch}
@@ -42,7 +42,7 @@
 .overview-row:hover strong{text-decoration:underline}
 .overview-row small{color:var(--ink2)}
 .scope-note{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-@media(max-width:850px){.factory-bar{grid-template-columns:repeat(4,minmax(0,1fr))}.factory-bar a:first-child{grid-column:1/-1}.factory-bar .btn{padding-inline:6px}}
+@media(max-width:850px){.factory-bar{grid-template-columns:repeat(4,minmax(0,1fr))}.factory-bar > a:first-child{grid-column:1/-1}.factory-bar .btn{padding-inline:6px}}
 @media(max-width:510px){.factory-bar{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-row small{flex-basis:100%}}
 
 .selected-path:not(:empty){display:block;overflow-wrap:anywhere;white-space:normal;margin-top:6px}
@@ -129,13 +129,13 @@ body:has(:is(.factory-page, .equipment, .studio-factory-connection)) {
   border-radius: 4px;
 }
 .factory-directory .factory-actions .btn:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
-body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail { min-height: 64px; height: auto; gap: 24px; padding: 12px 32px; }
+body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail { min-height: 64px; height: auto; gap: 24px; padding: 12px 32px; }
 body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .brand { font-size: 16px; font-weight: 500; gap: 8px; letter-spacing: 0; }
 body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .brand span { display: inline; }
-body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail #nav { order: 0; width: auto; height: 40px; }
-body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail .btn { min-height: 36px; border-radius: 8px; }
-body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail .btn.go { background: #29353e; border-color: #52616c; color: var(--rail-ink); font-weight: 500; }
-body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail .btn.go:hover { background: #3a4852; }
+body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail #nav { order: 0; width: auto; height: 40px; }
+body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail .btn { min-height: 36px; border-radius: 8px; }
+body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail .btn.go { background: #29353e; border-color: #52616c; color: var(--rail-ink); font-weight: 500; }
+body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail .btn.go:hover { background: #3a4852; }
 body:has(:is(.factory-page, .equipment, .studio-factory-connection)) :is(.btn, input) { transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out; }
 body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .dialog { border-radius: 16px; }
 body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .dialog-head h2 { font-size: 20px; font-weight: 500; }
@@ -143,10 +143,10 @@ body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-fie
 body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-field label { display: grid; gap: 8px; }
 body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-field input { width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px; }
 @media (max-width: 760px) {
-  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px 8px; }
+  body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px 8px; }
   body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .brand { font-size: 14px; }
-  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail-end { grid-column: 2; grid-row: 1; }
-  body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .rail #nav { grid-column: 1 / -1; grid-row: 2; height: 32px; }
+  body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail-end { grid-column: 2; grid-row: 1; }
+  body:has(:where(.factory-page, .equipment, .studio-factory-connection)) .rail #nav { grid-column: 1 / -1; grid-row: 2; height: 32px; }
   body:has(:is(.factory-page, .equipment, .studio-factory-connection)) #collection-navigation summary { padding: 0; }
   #main:has(.factory-directory) { padding: 0 16px 48px; }
   .factory-directory { padding: 32px 0; }
@@ -159,12 +159,12 @@ body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-fie
 /* Factory overview and board navigation use the same restrained hierarchy. */
 #main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) { padding: 0 32px 64px; }
 .factory-home { padding: 32px 0; }
-.factory-home .factory-head { gap: 16px; margin-bottom: 24px; }
-.factory-home h1 { font-size: clamp(24px, 3vw, 32px); font-weight: 500; line-height: 1.4; letter-spacing: 0; }
+.factory-home .factory-head { gap: 16px; margin-bottom: 16px; }
+.factory-home h1 { font-size: 24px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
 .factory-home h2 { font-size: 20px; font-weight: 500; line-height: 1.5; }
 .factory-home .studio-hint { font-size: 14px; color: var(--ink2); margin-top: 8px; }
 .factory-home .btn { height: auto; padding: 12px 16px; font-size: 14px; font-weight: 500; border-radius: 8px; }
-.factory-home .factory-overview { gap: 32px; margin-top: 32px; }
+.factory-home .factory-overview { gap: 20px; margin-top: 18px; }
 .factory-home .factory-list { margin: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .factory-home .factory-list li { padding: 0; }
 .factory-home .factory-list li:last-child { border-bottom: 0; }
@@ -182,17 +182,17 @@ body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-fie
 @media(max-width:760px) {
   #main:has(:is(.factory-home, .factory-work, .equipment, .studio-factory-connection)) { padding: 0 16px 48px; }
   .factory-home { padding: 24px 0; }
-  .factory-home .factory-overview { gap: 32px; }
+  .factory-home .factory-overview { gap: 16px; }
   .factory-home .factory-list .overview-row { align-items: flex-start; flex-direction: column; padding: 16px; }
 }
 .factory-work { padding: 32px 0; font-size: 14px; }
-.factory-work h1 { font-size: clamp(24px,3vw,32px); font-weight: 500; line-height: 1.4; margin-bottom: 24px; }
+.factory-work h1 { font-size: 24px; font-weight: 600; line-height: 1.4; margin-bottom: 16px; }
 .factory-work .btn { min-height: 44px; height: auto; padding: 12px 16px; border-radius: 8px; font-size: 14px; font-weight: 500; }
 .factory-work :is(input,select) { min-height: 44px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font-size: 14px; }
 .factory-work input::placeholder { color: var(--ink2); opacity: 1; }
-.factory-work .factory-actions { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); align-items: flex-start; gap: 16px; }
+.factory-work .factory-actions { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); align-items: flex-start; gap: 10px; }
 .factory-work .factory-actions input { width: 100%; }
-.factory-work .portfolio-toolbar { gap: 12px; margin: 24px 0 16px; }
+.factory-work .portfolio-toolbar { gap: 12px; margin: 16px 0 12px; }
 .factory-work .portfolio-toolbar select { width: 180px; }
 .factory-work .factory-list { margin: 16px 0 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .factory-work .factory-list:empty { display: none; }
@@ -211,3 +211,85 @@ body:has(:is(.factory-page, .equipment, .studio-factory-connection)) .studio-fie
   .factory-work .portfolio-toolbar > :is(input,select) { width: 100%; flex-basis: 100%; }
 }
 #main>a.btn,.scope-note a{max-width:100%;height:auto;min-height:42px;white-space:normal;overflow-wrap:anywhere}
+
+/* Selected factory navigation stays together across the four workspaces. */
+body:has(.rail .factory-bar) {
+  --workspace-gutter: clamp(12px, 1.5vw, 28px);
+}
+body .rail:has(.factory-bar) {
+  padding: 0 var(--workspace-gutter);
+  min-height: 52px;
+  gap: 16px;
+  flex-wrap: nowrap;
+}
+body .rail:has(.factory-bar) #nav { height: auto; align-self: stretch; }
+.rail:has(.factory-bar) #collection-navigation > div { left: auto; right: 0; }
+.rail .factory-bar {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  gap: 4px;
+  align-self: stretch;
+  grid-template-columns: minmax(0,1fr) repeat(4,auto);
+}
+.rail .factory-bar .btn {
+  min-height: 36px;
+  padding: 0 14px;
+  color: var(--rail-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.rail .factory-bar .btn:hover, .rail .factory-bar .btn[aria-current] { color: white; background: #ffffff0b; }
+.rail .factory-bar [aria-current] { box-shadow: inset 0 -3px #56d1b9; }
+.rail .factory-bar > a:first-child {
+  grid-column: auto;
+  text-align: left;
+  color: var(--rail-ink);
+  font-size: 13px;
+  gap: 10px;
+}
+.rail .factory-bar > a:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail .factory-bar > a:first-child::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid var(--rail-dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.rail .factory-bar a:focus-visible { outline: 2px solid #56d1b9; outline-offset: -3px; }
+.rail:has(.factory-bar) + #main:not(:has(.board-workspace)) {
+  max-width: 1680px;
+  padding: 0 var(--workspace-gutter) 32px;
+}
+.rail:has(.factory-bar) + #main > .factory-page { width: 100%; }
+.rail:has(.factory-bar) + #main > .studio:not(.board-workspace) { padding-top: 18px; }
+.rail:has(.factory-bar) + #main > a.btn { margin-top: 12px; }
+.factory-work .portfolio-toolbar input { width: auto; }
+@media(max-width:960px) {
+  body .rail:has(.factory-bar) {
+    display: grid;
+    grid-template-columns: auto minmax(0,1fr) auto auto;
+    grid-template-rows: 44px 40px;
+    gap: 0 10px;
+  }
+  .rail .factory-bar { display: contents; }
+  .rail .factory-bar .btn { padding: 0 6px; font-size: 13px; }
+  .rail .factory-bar > a:first-child { grid-column: 2; grid-row: 1; }
+  body .rail:has(.factory-bar) #nav { grid-column: 3; grid-row: 1; }
+  body .rail:has(.factory-bar) .rail-end { grid-column: 4; grid-row: 1; }
+  .rail .factory-bar .factory-sections { grid-row: 2; grid-column: 1/-1; display: grid; grid-template-columns: repeat(4,1fr); }
+}
+@media(min-width:961px) {
+  .rail .factory-sections { display: contents; }
+}
+@media(max-width:620px) {
+  body .rail:has(.factory-bar) .brand span, .rail .factory-company { display: none; }
+  .rail .factory-bar .btn { padding-inline: 2px; font-size: 12px; }
+}

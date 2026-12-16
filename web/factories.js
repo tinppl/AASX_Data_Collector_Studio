@@ -48,6 +48,8 @@
   };
 
   PC.factoryBar = function (main, route) {
+    const rail = document.querySelector('.rail');
+    rail.querySelector('.factory-bar')?.remove();
     const useful = ['factories', 'studio', 'processes', 'connections', 'collection'];
     if (!useful.includes(route)) return;
     const factory = PC.factoryId();
@@ -59,18 +61,27 @@
       ['connections', '데이터 연결'], ['collection', '수집 현황']] :
       [['studio', '미지정 자산'], ['processes', '미지정 프로젝트']];
     const isDraft = route === 'studio' && new URLSearchParams(location.hash.split('?')[1]).has('asset');
+    const sections = factory ? h('div', { class: 'factory-sections' }) : bar;
+    if (factory) bar.append(sections);
     for (const [name, label] of links) {
       const link = PC.factoryLink(label, PC.factoryPath('#/' + name, factory));
       if (name === (isDraft ? 'connections' : route)) link.setAttribute('aria-current', 'page');
-      bar.append(link);
+      sections.append(link);
     }
-    main.append(bar);
+    if (factory) rail.insertBefore(bar, document.getElementById('nav'));
+    else main.append(bar);
     if(factory && new URLSearchParams(location.hash.split('?')[1]).has('fromBoard'))
       main.append(PC.factoryLink('← '+(PC.boardStates.get(factory)?.rootName||'공장 전체')+' 공정판', PC.factoryPath('#/studio?board=1',factory)));
     if (factory) api('GET', '/api/assets/factories').then(({ factories }) => {
       const selected = factories.find(item => item.id === factory);
       if(bar.isConnected && selected)sessionStorage.setItem('homeName',selected.name);
-      if (bar.isConnected) scope.textContent = selected ? selected.company + ' / ' + selected.name + ' · 전환' : '공장 다시 선택';
+      if (bar.isConnected) {
+        scope.title = selected ? selected.company + ' / ' + selected.name + ' · 공장 전환' : '공장 다시 선택';
+        if (selected) scope.replaceChildren(h('span', null,
+          h('span', { class: 'factory-company' }, selected.company + ' / '), selected.name));
+        else scope.textContent = scope.title;
+        scope.setAttribute('aria-label', scope.title);
+      }
     }).catch(() => {});
   };
 

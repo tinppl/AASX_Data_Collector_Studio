@@ -12,6 +12,7 @@ function boardPath(id, options={}) {
 const attachProject = new URLSearchParams(location.hash.split('?')[1]).get('attach');
 let active = true;
 let boardEntryHandled=false;
+let boardEvents;
 const roles = {
   'PLC':['랙','CPU','통신 모듈','전원','I/O'], '랙':['CPU','통신 모듈','전원','I/O','확장 랙'],
   '사출기':['사출 유닛','형체 유닛','금형','온도조절기'], 'CNC':['제어기','스핀들','축','매거진','공구'],
@@ -200,7 +201,13 @@ async function commit(body, again=false, nextTab='구성') {
   const previous=selected;
   db=await api({...body,revision:db.revision});
   if (!active) return;
-  $('drawer').close(); show(db.focus||selected,nextTab);
+  $('drawer').close();
+  if(body.op==='edit-link' && root.classList.contains('board-workspace')){
+    render();
+    PC.toast(body.remove?'연결을 해제했습니다.':'연결을 저장했습니다.');
+    return;
+  }
+  show(db.focus||selected,nextTab);
   $('notice').textContent='저장했습니다.';
   if(attachProject && body.op==='create'){
     const id=db.focus;
@@ -642,6 +649,7 @@ function processBoard(view,state){
     history.replaceState(history.state,'',inFactory('#/studio?board=1'));
   }
   if(!byId.has(state.root))state.root='';
+  while(byId.get(state.root)?.parent)state.root=byId.get(state.root).parent;
   const modes=['overview','structure','flow','measure','split','list'];
   state.mode ||= modes.includes(preferences?.mode)?preferences.mode:'overview';
   state.layouts ||= new Map();
@@ -674,7 +682,7 @@ function processBoard(view,state){
   scope.setAttribute('aria-label','라인 또는 독립 설비');
   const groups=h('section',{class:'board-groups','aria-label':'설비 구성'});
   const info=h('section',{class:'panel board-info','aria-label':'선택한 설비'});
-  const status=h('p',{class:'muted',role:'status'});
+  const status=h('p',{class:'muted pb-status',role:'status'});
   const viewMode=pick([['overview','한눈에 보기'],['structure','설비 구성'],['flow','공정 흐름'],
     ['measure','통신·측정값'],['split','나란히 보기'],['list','목록으로 보기']],state.mode);
   viewMode.setAttribute('aria-label','공정판 보기');
@@ -682,7 +690,20 @@ function processBoard(view,state){
   const layout=h('div',{class:'board-layout pb-layout'},groups,info);
   const results=h('div',{class:'pb-results'});
   const editing=h('div',{class:'pb-editing',role:'status',hidden:true});
-  view.append(h('div',{class:'pb-toolbar'},scope,q,viewMode,flowButton),editing,results,status,layout);
+  const wide=btn('',()=>setWide(!state.wide),'pb-wide-toggle');
+  function setWide(enabled){
+    state.wide=Boolean(enabled);
+    root.classList.toggle('pb-wide',state.wide);
+    wide.title=state.wide?'기본 화면으로 돌아가기 (Esc)':'공정판 넓게 보기';
+    wide.setAttribute('aria-label',wide.title);
+    wide.setAttribute('aria-pressed',String(state.wide));
+    wide.replaceChildren(PC.icon(state.wide?'shrink':'expand',18));
+  }
+  setWide(state.wide);
+  const search=h('div',{class:'pb-search'},PC.icon('search',17),q);
+  const toolbar=h('div',{class:'pb-toolbar'},scope,search,viewMode,flowButton,wide);
+  root.querySelector('.actions').before(toolbar);
+  view.append(editing,results,status,layout);
   let drafts=null,error='',activeValue=state.value,selectedButton=null,graph=null,selectedEdge=null;
   let flowStart=null, linking=false, targetAction=null;
   const records=id=>(drafts||[]).filter(d=>d.equipment_id===id);
@@ -711,9 +732,14 @@ function processBoard(view,state){
     editing.hidden=false;
     editing.replaceChildren(el('strong',label),el('span','캔버스 또는 검색 결과에서 대상을 선택하세요.'),btn('취소',stopFlow));
     markLinking();
-    if(matchMedia('(max-width:880px)').matches)editing.scrollIntoView({block:'center'});
   }
-  view.addEventListener('keydown',e=>{if(e.key==='Escape'&&linking)stopFlow();});
+  boardEvents=new AbortController();
+  window.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||e.defaultPrevented||document.querySelector('dialog[open],:popover-open')||
+      (e.target===q&&q.value))return;
+    if(linking)stopFlow();
+    else if(state.wide)setWide(false);
+  },{signal:boardEvents.signal});
 
   function selectGraph(id,{center=false, value=null}={}){
     if(linking){
@@ -727,10 +753,11 @@ function processBoard(view,state){
       let p=byId.get(id);
       while(p?.parent){state.expanded.add(p.parent);state.collapsedSlots.delete(p.parent);p=byId.get(p.parent);}
       if(state.root&&p?.id!==state.root)state.root=p?.id||'';
+      savePreferences();
       state.center=id;draw();graph?.focus(id);
     }else{
       describe();
-      if(matchMedia('(max-width:880px)').matches)info.scrollIntoView({block:'nearest'});
+      if(!graph&&matchMedia('(max-width:880px)').matches)info.scrollIntoView({block:'nearest'});
     }
   }
   function edgeSelect(edge){
@@ -775,8 +802,8 @@ function processBoard(view,state){
       state.collapsedSlots.delete(current.parent);
       current=asset(current.parent);
     }
-    if(state.root)state.root=current?.id||'';
-    state.query=query='';state.id=state.center=id;state.value=null;
+    // A placement edit is not navigation. Keep the current scope and camera.
+    state.id=id;state.value=null;
     savePreferences();render();
   }
   function sensorDisplayAction(a){
@@ -805,7 +832,7 @@ function processBoard(view,state){
         state.expanded.add(parent.id);state.collapsedSlots.delete(parent.id);
       }
     }else state.separateSensors.add(a.id);
-    state.id=state.center=a.id;
+    state.id=a.id;
     selectedEdge=null;
     savePreferences();draw();graph?.focus(a.id);
   }
@@ -951,20 +978,30 @@ function processBoard(view,state){
       b.classList.toggle('board-source',b.dataset.equipment===source);
     }
   }
+  function sizeInspector(){
+    info.hidden=!byId.has(state.id)&&state.mode!=='list';
+    layout.classList.toggle('pb-inspecting',!info.hidden);
+  }
   function describe(){
     const a=byId.get(state.id);
-    info.replaceChildren();highlight(null);
-    info.hidden=!a&&state.mode!=='list';
-    layout.classList.toggle('pb-inspecting',Boolean(a)||state.mode==='list');
+    sizeInspector();
+    info.replaceChildren();info.scrollTop=0;highlight(null);
     if(!a){info.append(el('h2','설비 정보'),el('p','설비를 선택하면 측정값과 읽는 장치가 표시됩니다.'));return;}
     const back=btn('← 설비 구성',()=>{
-      if(graph){groups.scrollIntoView({block:'start'});graph.focus(a.id);}
-      else{selectedButton?.focus();selectedButton?.scrollIntoView({block:'center'});}
+      selectedButton?.focus();selectedButton?.scrollIntoView({block:'center'});
     },'board-back');
-    info.append(back,h('div',{class:'pb-info-top'},el('small',path(a)),btn('닫기',()=>{
+    if(!graph)info.append(back);
+    info.append(h('div',{class:'pb-info-top'},el('small',path(a)),btn('닫기',()=>{
       const id=state.id;
       state.id='';state.value=activeValue=null;selectedEdge=null;describe();graph?.focus(id);
     })),el('h2',a.name));
+    if(graph && !graph.contains(a.id)){
+      info.append(el('p','현재 보기 밖에 있는 설비입니다.'),
+        btn('설비 위치로 이동',()=>{
+          state.query=query=q.value='';
+          selectGraph(a.id,{center:true});
+        }));
+    }
     if(selectedEdge){
       const section=h('section',{class:'pb-edge-detail',tabindex:-1},el('h3',selectedEdge.label));
       const endpointLabel=(id,port)=>[path(byId.get(id)),port].filter(Boolean).join(' · ');
@@ -1089,8 +1126,11 @@ function processBoard(view,state){
     results.hidden=!term||!hits.length;
     scope.value=term?'':state.root;
     state.rootName=byId.get(state.root)?.name||'';
-    status.replaceChildren(term?'공장 전체 검색 · '+hits.length+'개 일치':
-      (error||(!drafts?'측정값 연결을 불러오는 중…':'카드와 라인 제목을 끌어 배치하고, 우클릭 또는 ⋯로 작업을 선택하세요.')));
+    status.textContent=error||(term?'공장 전체 검색 · '+hits.length+'개 일치':
+      (!drafts?'측정값 연결을 불러오는 중…':''));
+    status.classList.toggle('pb-loading',!error&&!term&&!drafts);
+    layout.classList.toggle('pb-graph',state.mode!=='list');
+    sizeInspector();
     if(error)status.append(' ',btn('다시 불러오기',load));
     if(state.mode!=='list'){
       const center=state.center;
@@ -1170,6 +1210,7 @@ function processBoard(view,state){
     if(info.isConnected)draw();
   }
   $('add').onclick=()=>addOnBoard(null,null);
+  window.addEventListener('resize',()=>graph?.resize(),{signal:boardEvents.signal});
   draw();load().then(()=>{if(state.y&&groups.isConnected)scrollTo(0,state.y);});
   if(addFromDetail&&params.get('focus')===state.id){
     history.replaceState(history.state,'',boardPath(entryAsset.id));
@@ -1185,28 +1226,33 @@ function splitBoard(host,options){
   const tabs=h('div',{class:'pb-split-tabs','aria-label':'표시할 공정판'});
   const grid=h('div',{class:'pb-split'});
   host.replaceChildren(tabs,grid);
-  let activeGraphMode=state.splitMode||'flow';
+  const activePane=()=>panes.find(p=>p.mode===state.splitMode);
   for(const pane of panes){
     pane.section=h('section',{class:'pb-split-pane','aria-label':pane.label},h('h2',{},pane.label),pane.graphHost);
     grid.append(pane.section);
     pane.graph=window.ProcessBoardGraph(pane.graphHost,{...options,mode:pane.mode,
-      select(id){activeGraphMode=pane.mode;options.select(id);},
-      contextItems(context){activeGraphMode=pane.mode;return options.contextItems(context);}});
+      select(id){activate(pane.mode);options.select(id);},
+      edgeSelect(edge){activate(pane.mode);options.edgeSelect(edge);},
+      contextItems(context){activate(pane.mode);return options.contextItems(context);}});
     pane.control=btn(pane.label,()=>activate(pane.mode));
     tabs.append(pane.control);
   }
   function activate(mode){
-    activeGraphMode=state.splitMode=mode;
+    state.splitMode=mode;
+    host.parentElement.classList.toggle('inspect-left',mode==='measure');
     for(const pane of panes){
       pane.section.classList.toggle('pb-split-active',pane.mode===mode);
       pane.control.setAttribute('aria-pressed',String(pane.mode===mode));
+      if(pane.mode===mode && grid.classList.contains('pb-split-ready'))pane.graph.resize();
     }
   }
   activate(state.splitMode||'flow');
   grid.classList.add('pb-split-ready');
   return {
-    focus(id){panes.find(p=>p.mode===activeGraphMode).graph.focus(id);},
-    place(id,point){panes.find(p=>p.mode===activeGraphMode).graph.place(id,point);},
+    resize(){for(const pane of panes)pane.graph.resize();},
+    contains(id){return panes.some(p=>p.graph.contains(id));},
+    focus(id){activePane().graph.focus(id);},
+    place(id,point){activePane().graph.place(id,point);},
     update(...args){for(const pane of panes)pane.graph.update(...args);}
   };
 }
@@ -1457,6 +1503,10 @@ function assetLink(text,id='',section='구성'){
 }
 function render(){
   const a=asset(selected),view=$('content'),crumb=$('breadcrumb');
+  boardEvents?.abort();
+  const top=root.querySelector('.top');
+  top.querySelectorAll('.board-modes,.pb-toolbar').forEach(node=>node.remove());
+  root.classList.remove('board-workspace','pb-wide');
   view.replaceChildren();
   crumb.replaceChildren();
   crumb.hidden=!a;
@@ -1484,16 +1534,19 @@ function render(){
    } else if(factoryId||new URLSearchParams(location.hash.split('?')[1]).has('board')){
     const board=new URLSearchParams(location.hash.split('?')[1]).has('board');
     let state=PC.boardStates.get(factoryId);
-    if(!state)PC.boardStates.set(factoryId,state={query:'',expanded:new Set()});
+    if(!state)PC.boardStates.set(factoryId,state={query:''});
     if(!history.state?.list) query=state.query;
     const modes=el('nav',undefined,'board-modes');modes.setAttribute('aria-label','자산 보기');
     for(const [mode,label] of [[false,'목록'],[true,'공정판']]){
       const link=PC.factoryLink(label,inFactory('#/studio'+(mode?'?board=1':'')));
+      link.prepend(PC.icon(mode?'board':'list',16));
       if(mode===board)link.setAttribute('aria-current','page');
       link.onclick=()=>{state.query=query;};
       modes.append(link);
     }
-    view.append(modes);
+    top.prepend(modes);
+    $('subtitle').textContent='등록 설비 '+db.assets.length+'개';
+    root.classList.toggle('board-workspace',board);
     if(board){$('title').textContent='공정판';processBoard(view,state);}else list(view);
   } else list(view);
 }
@@ -1552,5 +1605,5 @@ async function init(){
   catch(e) { if(active) { $('notice').textContent=e.message; $('content').replaceChildren(btn('다시 불러오기',init)); } }
 }
 init();
-return () => { active = false; };
+return () => { active = false; boardEvents?.abort(); };
 };

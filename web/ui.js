@@ -37,6 +37,11 @@ window.PC = (function () {
   }
 
   const ICONS = {
+    expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
+    shrink: '<path d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/>',
+    list: '<path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>',
+    board: '<rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/><path d="M6 10v7h8"/>',
+    search: '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     play: '<path d="M7 5l12 7-12 7z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',

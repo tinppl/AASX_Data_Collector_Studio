@@ -246,7 +246,12 @@ window.ProcessBoardGraph = function (host, options) {
       }
     }
   }
-  const positions = new Map(), defaults = new Map();
+  const positions = new Map(), defaults = new Map(), added = new Set();
+  // Only seed new cards. Reordering a flow must not reorder the existing layout.
+  const cardGroups = new Map();
+  for(const group of groups){
+    for(const a of group.items)cardGroups.set(a.id,group.root?.id || group.title);
+  }
   let row = margin + 30;
   for (const group of groups) {
     if (group.root) initializePosition(group.root.id,{x:margin,y:row});
@@ -262,7 +267,9 @@ window.ProcessBoardGraph = function (host, options) {
   }
   function initializePosition(id,base) {
     defaults.set(id,base);
-    const existing=Object.hasOwn(saved.positions,id)?saved.positions[id]:null;
+    const changedGroup=saved.groups?.has(id)&&saved.groups.get(id)!==cardGroups.get(id);
+    if (!matches && cardGroups.has(id) && saved.groups && (!saved.groups.has(id)||changedGroup)) added.add(id);
+    const existing=!changedGroup && Object.hasOwn(saved.positions,id)?saved.positions[id]:null;
     positions.set(id,existing && Number.isFinite(existing.x) && Number.isFinite(existing.y)?existing:base);
   }
   function estimatedHeight(a) {
@@ -287,23 +294,43 @@ window.ProcessBoardGraph = function (host, options) {
   const showEdge=edge=>edge.kind!=='tree'||[edge.from,edge.parentId,edge.to].includes(selectedId);
   const connectionCount=h('summary');
   const connectionButtons=edges.map(edge=>btn(byId.get(edge.from).name+' · '+edgeText(edge)+' · '+byId.get(edge.to).name,
-    ()=>edgeSelect(edge)));
+    ()=>{connections.open=false;edgeSelect(edge);}));
   const connections = h('details',{class:'pb-links'},connectionCount,h('div',{},connectionButtons));
-  const camera = saved.camera && ['x','y','scale'].every(k=>Number.isFinite(saved.camera[k])) ?
-    {...saved.camera} : {x:0,y:0,scale:1};
-  const footer = h('div',{class:'pb-footer'},
-    h('div',{class:'pb-legend'},h('span',{class:'tree'},'그룹 · 소속'),
+  // Filtered views have a temporary camera. Clearing search restores the full board.
+  if(!matches || saved.search?.query!==state.query) saved.search=null;
+  const restored = matches ? saved.search?.camera : saved.camera;
+  const frameKey=()=>[innerWidth,state.mode==='split'].join('/');
+  const resized=restored?.frame && restored.frame!==frameKey();
+  const validCamera = restored && restored.scale>0 && ['x','y','scale'].every(k=>Number.isFinite(restored[k]));
+  const camera = validCamera ? {...restored} : {x:0,y:0,scale:1};
+  const help = h('details',{class:'pb-help'},h('summary',{'aria-label':'공정판 사용법',title:'공정판 사용법'},'?'),
+    h('div',{},h('strong',{},'공정판 사용법'),
+      h('p',{},'빈 공간을 끌면 화면이 이동합니다. Ctrl과 마우스 휠로 확대하거나 축소하세요.'),
+      h('p',{},'카드와 라인은 끌거나 방향키로 옮깁니다. 우클릭 또는 ⋯로 작업을 선택하세요.'),
+      h('p',{},'배치와 배율은 이 브라우저에 저장됩니다.')));
+  const legend = h('div',{class:'pb-legend'},h('span',{class:'tree'},'그룹 · 소속'),
       ['flow','overview'].includes(mode)?h('span',{class:'flow'},'생산 흐름 →'):null,
       ['overview','structure'].includes(mode)?h('span',{class:'tree'},'선택한 설비의 장착'):null,
       ['overview','measure'].includes(mode)?h('span',{class:'link'},'등록된 별도 연결'):null,
-      ['measure','overview'].includes(mode)?h('span',{class:'read'},'읽는 장치'):null),
+      ['measure','overview'].includes(mode)?h('span',{class:'read'},'읽는 장치'):null);
+  const layoutButtons=()=>[btn('정렬',reset,{class:'pb-reset'}),btn('배치 실행 취소',undo,{class:'pb-undo'})];
+  help.lastElementChild.append(legend.cloneNode(true),...layoutButtons());
+  const footer = h('div',{class:'pb-footer'},connections,legend,
     h('div',{class:'pb-actions'},btn('−',()=>zoom(0.85),{'aria-label':'축소'}),zoomLabel,
       btn('+',()=>zoom(1.18),{'aria-label':'확대'}),btn('전체 맞춤',()=>fit()),btn('선택 맞춤',()=>fit(state.id)),
-      btn('정렬',reset),btn('배치 실행 취소',undo)));
+      ...layoutButtons(),help));
+  for (const popup of [help,connections]) {
+    popup.ontoggle=()=>{if(popup.open)(popup===help?connections:help).open=false;};
+    popup.onkeydown=e=>{
+      if(e.key==='Escape'&&popup.open){
+        e.preventDefault();popup.open=false;popup.firstElementChild.focus();
+      }
+    };
+  }
   const stage = h('div',{class:'pb-stage'},viewport,mini);
   const menu = h('div',{class:'pb-menu',popover:'auto',role:'group','aria-label':'공정판 작업'});
   if (!groups.length) viewport.append(h('p',{class:'pb-empty'},matches?'검색 결과가 없습니다.':'빈 공간을 우클릭하거나 설비 등록을 눌러 시작하세요.'));
-  host.replaceChildren(stage,footer,connections,announce,menu);
+  host.replaceChildren(stage,footer,announce,menu);
   const nodes = new Map();
   function showMenu(event, context, trigger, pointFromPointer=false) {
     event.preventDefault();
@@ -359,7 +386,7 @@ window.ProcessBoardGraph = function (host, options) {
       const parent=byId.get(a.parent);
       const mounted=parent&&!window.isProcessLine(parent)?'장착 · '+parent.name:'';
       const endpoints=[...(foldedByCard.get(a.id)||[])].join(', ');
-      const details=[endpoints,summary].filter(Boolean).join(' · ');
+      const details=[endpoints,summary].filter(Boolean).join(' · ') || a.fields?.model || a.fields?.location || '';
       control.append(h('small',{},mounted|| (external.has(a.id)?a.kind+' · '+byId.get(rootOf.get(a.id)).name:a.kind)),
         h('strong',{},a.name),h('small',{title:details},details));
     } else {
@@ -452,6 +479,7 @@ window.ProcessBoardGraph = function (host, options) {
     const b=bounds(ids);
     return {x:b.x-20,y:b.y-46,w:b.w+40,h:b.h+66};
   }
+  const boardIds=groupBands.flatMap(group=>group.ids);
   function separateBands(moved=[]){
     const moving=new Set(moved), occupied=[];
     const isMoving=group=>group.ids.some(id=>moving.has(id));
@@ -516,7 +544,7 @@ window.ProcessBoardGraph = function (host, options) {
   function transform() {
     plane.style.transform = 'translate('+camera.x+'px,'+camera.y+'px) scale('+camera.scale+')';
     zoomLabel.textContent = Math.round(camera.scale*100)+'%';
-    const b = bounds([...positions.keys()]);
+    const b = bounds(boardIds);
     mini.hidden = camera.x+b.x*camera.scale>=0 && camera.y+b.y*camera.scale>=0 &&
       camera.x+(b.x+b.w)*camera.scale<=viewport.clientWidth && camera.y+(b.y+b.h)*camera.scale<=viewport.clientHeight;
   }
@@ -524,7 +552,7 @@ window.ProcessBoardGraph = function (host, options) {
     const owner=compactIn.get(id)||id;
     const group=groupBands.find(b=>b.box.dataset.line===owner);
     const all=!group&&!positions.has(owner);
-    const b = bounds(group?.ids || (all?[...positions.keys()]:[owner]));
+    const b = bounds(group?.ids || (all?boardIds:[owner]));
     if(group||all){b.y-=46;b.h+=66;}
     camera.scale = Math.max(0.12,Math.min(1, (viewport.clientWidth-46)/b.w,(viewport.clientHeight-22)/b.h));
     camera.x = (viewport.clientWidth-b.w*camera.scale)/2-b.x*camera.scale;
@@ -540,7 +568,8 @@ window.ProcessBoardGraph = function (host, options) {
     transform(); commitCamera();
   }
   function commitCamera() {
-    if(matches)return;
+    camera.frame=frameKey();
+    if(matches){saved.search={query:state.query,camera:{...camera}};return;}
     saved.camera={...camera}; save();
   }
   function position(el,p) { el.style.left=p.x+'px'; el.style.top=p.y+'px'; }
@@ -548,7 +577,7 @@ window.ProcessBoardGraph = function (host, options) {
     for (const [id,node] of nodes) {
       if (positions.has(id) && node.card.classList.contains('pb-card')) position(node.card,positions.get(id));
     }
-    const all = bounds([...positions.keys()]);
+    const all = bounds(boardIds);
     for (const {ids,box} of groupBands) {
       const b = bandRect(ids);
       position(box,b);
@@ -582,7 +611,8 @@ window.ProcessBoardGraph = function (host, options) {
     connections.hidden=!count;
     connectionCount.textContent='연결 '+count+'건';
     const ratio = Math.min(118/(all.w+20),64/(all.h+20));
-    mini.replaceChildren(...[...positions.values()].map(p=>{
+    mini.replaceChildren(...boardIds.map(id=>{
+      const p=positions.get(id);
       const dot=h('i');
       position(dot,{x:4+(p.x-all.x)*ratio,y:4+(p.y-all.y)*ratio});
       dot.style.width=width*ratio+'px'; dot.style.height=height*ratio+'px';
@@ -676,7 +706,7 @@ window.ProcessBoardGraph = function (host, options) {
     remember();
     saved.positions={};
     for (const [id,p] of defaults) positions.set(id,p);
-    avoidOverlap(); paint(); fit();
+    avoidOverlap(); rememberLayout(); paint(); fit();
   }
   function moveBlock(origins,dx,dy){
     const before=origins.map(([id])=>[id,positions.get(id)]);
@@ -777,9 +807,58 @@ window.ProcessBoardGraph = function (host, options) {
     e.preventDefault();
     camera.x+=delta[0]; camera.y+=delta[1]; transform(); commitCamera();
   };
-  avoidOverlap(); paint();
-  if (!saved.camera || options.center || options.fit || matches) fit(options.center,Boolean(drafts||options.center));
+  // Prefer a free spot near the former host, inside the visible area. Account
+  // for the entire destination band so a new component cannot displace its line.
+  function placeReleased(id){
+    const owner=saved.owners?.get(id);
+    if(!owner||!positions.has(owner)||Object.hasOwn(saved.positions,id))return;
+    const home=groupBands.find(group=>group.ids.includes(id));
+    const others=groupBands.filter(group=>group!==home).map(group=>bandRect(group.ids));
+    const origin=positions.get(owner), h=cardHeight(id);
+    const peers=home.ids.filter(key=>key!==id).map(key=>({...positions.get(key),w:width,h:cardHeight(key)}));
+    const candidates=peers.flatMap(p=>[
+      {x:p.x+stepX,y:p.y},{x:p.x-stepX,y:p.y},{x:p.x,y:p.y+p.h+20},{x:p.x,y:p.y-h-20}
+    ]);
+    for(const r of others)candidates.push({x:r.x+r.w+36,y:origin.y},{x:origin.x,y:r.y+r.h+62});
+    const original=positions.get(id);
+    let best=original, cost=Infinity;
+    for(const p of candidates){
+      if(p.x<24||p.y<46||peers.some(r=>intersects(r,{...p,w:width,h},16)))continue;
+      positions.set(id,p);
+      const band=bandRect(home.ids);
+      if(others.some(other=>intersects(band,other,16)))continue;
+      const x=camera.x+p.x*camera.scale, y=camera.y+p.y*camera.scale;
+      const visible=x>=0&&y>=0&&x+width*camera.scale<=viewport.clientWidth&&y+h*camera.scale<=viewport.clientHeight;
+      const distance=Math.hypot(p.x-origin.x,p.y-origin.y)+(visible?0:10000);
+      if(distance<cost){best=p;cost=distance;}
+    }
+    positions.set(id,best);
+  }
+  function rememberLayout(){
+    if(matches)return;
+    saved.groups=cardGroups;
+    saved.owners=new Map();
+    for(const a of assets){
+      let parent=byId.get(a.parent);
+      while(parent&&!cardGroups.has(parent.id))parent=byId.get(parent.parent);
+      if(parent)saved.owners.set(a.id,parent.id);
+    }
+    for(const id of boardIds)recordPosition(id,positions.get(id));
+  }
+  for(const id of added)placeReleased(id);
+  avoidOverlap([...added]); paint();
+  if(drafts && !matches){
+    rememberLayout();
+    save();
+  }
+  if (!validCamera || resized || options.center || options.fit) fit(options.center,Boolean(drafts||options.center||options.fit));
   return {
+    resize() {
+      if(!viewport.clientWidth)return;
+      if(camera.frame!==frameKey())fit();
+      else transform();
+    },
+    contains(id) { return nodes.has(id) || Boolean(anchor(id)); },
     focus(id) { nodes.get(id)?.choose.focus({preventScroll:true}); },
     center(id) { fit(id); },
     place(id,point) {
