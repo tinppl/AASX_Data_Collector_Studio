@@ -64,7 +64,11 @@ def main():
     env = workspace.environment(state, rack["id"])
     workspace.maintenance_models(state, env)
     validator.validate(env)
-    print("PASS: partial, Modbus TCP, XGT, extended and maintenance exports match " + schema["title"])
+    from build_process_board_example import OUTPUT
+    from zipfile import ZipFile
+    with ZipFile(OUTPUT) as archive:
+        validator.validate(json.loads(archive.read('aasx/data.json')))
+    print("PASS: partial, Modbus TCP, XGT, extended, maintenance and process board examples match " + schema["title"])
     print("Schema blob: " + BLOB)
 
 

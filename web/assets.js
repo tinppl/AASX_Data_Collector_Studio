@@ -642,15 +642,16 @@ function processBoard(view,state){
   const preferencesKey='plc-board-view:1:'+factoryId;
   let preferences;
   try{preferences=JSON.parse(localStorage.getItem(preferencesKey));}catch{}
+  const modes=['overview','structure','flow','measure','split','list'];
   state.root??=preferences?.root||'';
   if(params.has('root')||params.has('all')){
     state.root=params.get('root')||'';state.id='';state.y=0;state.query=query='';
+    if(modes.includes(params.get('view')))state.mode=params.get('view');
     state.fit=true;
     history.replaceState(history.state,'',inFactory('#/studio?board=1'));
   }
   if(!byId.has(state.root))state.root='';
   while(byId.get(state.root)?.parent)state.root=byId.get(state.root).parent;
-  const modes=['overview','structure','flow','measure','split','list'];
   state.mode ||= modes.includes(preferences?.mode)?preferences.mode:'overview';
   state.layouts ||= new Map();
   const validIds=ids=>Array.isArray(ids)?ids.filter(id=>byId.has(id)):[];

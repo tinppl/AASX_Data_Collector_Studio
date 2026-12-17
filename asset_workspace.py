@@ -20,6 +20,7 @@ REGISTER = 'urn:aasx-studio:asset-registration:1'
 ROLE_FIELDS = ('slots', 'ports', 'channels', 'firmware', 'power', 'payload', 'reach',
                'travel', 'force', 'stroke', 'capacity', 'volume', 'tooling', 'map')
 PUBLIC_FIELDS = ('manufacturer', 'model', 'serial', 'location', 'spec', 'document') + ROLE_FIELDS
+EXAMPLE_FILE = Path(__file__).resolve().parent / 'examples' / 'process-board-factory.json'
 
 
 def required(value, label, limit=512):
@@ -626,6 +627,45 @@ def change_flow(state, view, body):
     return start['id']
 
 
+def example_workspace(namespace=None):
+    spec = json.loads(EXAMPLE_FILE.read_text(encoding='utf-8'))
+    namespace = namespace or uuid.uuid4()
+    sample = dict(assets=[], links=[], history=[], flows=[])
+    ids = {}
+    for key, row in spec['assets'].items():
+        item = make_asset(row['name'], row['kind'],
+                          f'urn:uuid:{uuid.uuid5(namespace, "asset:" + key)}',
+                          f'urn:uuid:{uuid.uuid5(namespace, "aas:" + key)}')
+        ids[key] = item['id']
+        sample['assets'].append(item)
+        record(sample, item, '가상 예시 자산 등록')
+    for key, row in spec['assets'].items():
+        if 'parent' in row:
+            place(sample, asset(sample, ids[key]), ids[row['parent']], row.get('slot', ''))
+    for link in spec['connections']:
+        update(sample, dict(link, op='link', id=ids[link['id']], other=ids[link['other']]), None)
+    for flow in spec['flows']:
+        change_flow(sample, sample, dict(flow, op='save-flow',
+                                       **{'from': ids[flow['from']], 'to': ids[flow['to']]}))
+    return spec['company'], spec['name'], sample
+
+
+def load_example_factory(state):
+    company, base_name, sample = example_workspace()
+    names = {item['name'] for item in state.get('factories', []) if item['company'] == company}
+    name, index = base_name, 1
+    while name in names:
+        index += 1
+        name = f'{base_name} ({index})'
+    factory_id = change_factory(state, dict(op='create-factory', company=company, name=name))
+    factory_info(state, factory_id)['example'] = True
+    for item in sample['assets']:
+        item['factory_id'] = factory_id
+    for key in ('assets', 'history', 'links', 'flows'):
+        state.setdefault(key, []).extend(sample[key])
+    return factory_id
+
+
 def change_assets(state, view, body, db, factory_id, import_info=None):
     op = body.get('op')
     if op in ('save-flow', 'remove-flow'):
@@ -697,7 +737,15 @@ def request(data, method, body, source=None, attachment=None, factory_id='', dir
             raise ValueError('첨부를 찾을 수 없습니다.')
         focus = ''
         if method == 'POST':
-            if body.get('revision') != revision:
+            load_example = directory and body.get('op') == 'load-example'
+            if load_example:
+                if factory_id:
+                    raise ValueError('공장 선택 화면에서 예시 공장을 불러오세요.')
+                factories = state.get('factories', [])
+                example = next((item for item in factories if item.get('example')), None)
+                if example:
+                    return dict(factories=factories, focus=example['id'], revision=revision)
+            elif body.get('revision') != revision:
                 raise WorkspaceConflict('다른 창에서 자산 목록이 변경되었습니다. 최신 상태를 확인하세요.')
             if not directory and body.get('op') in ('export', 'source-options'):
                 env = environment(view, body.get('id'), body.get('registration') is True,
@@ -716,8 +764,12 @@ def request(data, method, body, source=None, attachment=None, factory_id='', dir
                 return dict(content=base64.b64encode(aas.pack_environment(env, parts, mime)).decode('ascii'))
             intake = (preview(body, include_project=True)
                       if not directory and body.get('op') == 'import' else None)
-            focus = (change_factory(state, body) if directory else
-                     change_assets(state, view, body, db, factory_id, intake))
+            if load_example:
+                focus = load_example_factory(state)
+            elif directory:
+                focus = change_factory(state, body)
+            else:
+                focus = change_assets(state, view, body, db, factory_id, intake)
             revision += 1
             db.execute('INSERT OR REPLACE INTO workspace VALUES(1,?,?)',
                        (revision, json.dumps(state, ensure_ascii=False)))

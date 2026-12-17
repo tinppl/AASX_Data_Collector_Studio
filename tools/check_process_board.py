@@ -2,6 +2,7 @@
 and playwright install chromium (or use a system chromium executable).
 Uses only a temporary factory and a loopback server. No device or collector jobs.
 """
+import os
 import shutil
 import sys
 import tempfile
@@ -160,9 +161,49 @@ def check(page, url, line, plc):
     assert not errors, errors
 
 
+def check_example(page, base_url):
+    page.goto(base_url + '/#/factories')
+    button = page.get_by_role('button', name='예시 공장 불러오기')
+    expect(button).to_be_enabled()
+    with page.expect_download() as download:
+        page.get_by_role('link', name='예시 AASX를 다운로드').click()
+    assert download.value.suggested_filename == 'process-board-factory.aasx'
+    assert download.value.path().read_bytes().startswith(b'PK')
+
+    directory = '**/api/assets/factories'
+    page.route(directory, lambda route: route.fulfill(status=503, json={'error': '다시 불러올 수 있습니다.'}), times=1)
+    button.click()
+    expect(page.get_by_role('alert')).to_have_text('다시 불러올 수 있습니다.')
+    expect(button).to_be_enabled()
+    button.click()
+    view = page.get_by_role('combobox', name='공정판 보기')
+    expect(view).to_have_value('flow')
+    scope = page.get_by_role('combobox', name='라인 또는 독립 설비')
+    expect(scope).to_have_value('')
+    for name in ('프레스 라인', '조립 라인', '검사/포장 라인'):
+        expect(page.locator('.pb-band').get_by_role('button', name=name, exact=True)).to_be_in_viewport()
+    expect(page.locator('.pb-edge.flow').get_by_text('합격', exact=True)).to_be_in_viewport()
+    expect(page.locator('.pb-edge.flow').get_by_text('불합격', exact=True)).to_be_in_viewport()
+    url = page.url
+    scope.select_option(label='검사/포장 라인')
+    expect(page.locator('.pb-band.line-group')).to_have_count(1)
+    page.reload()
+    expect(scope.locator('option:checked')).to_have_text('검사/포장 라인')
+    page.goto(base_url + '/#/factories')
+    button.click()
+    expect(view).to_have_value('flow')
+    expect(scope).to_have_value('')
+    assert page.url == url
+    expect(page.locator('.pb-band.line-group')).to_have_count(3)
+    page.set_viewport_size({'width': 390, 'height': 844})
+    scope.select_option(label='검사/포장 라인')
+    expect(page.get_by_role('button', name='검사/포장 라인', exact=True)).to_be_in_viewport()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.set_viewport_size({'width': 1366, 'height': 768})
+
+
 def main():
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
-        factory, line, plc = seed(directory)
         server.DATA = directory
         server.OUT = str(Path(directory, "output"))
         server.BACKUP = str(Path(directory, "backups"))
@@ -171,10 +212,13 @@ def main():
         with server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
             Thread(target=httpd.serve_forever, daemon=True).start()
             try:
-                browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+                executable = os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE') or shutil.which('chromium')
+                browser = playwright.chromium.launch(executable_path=executable)
                 page = browser.new_page(viewport={"width": 1366, "height": 768})
-                url = f"http://127.0.0.1:{httpd.server_port}/#/studio?board=1&factory={factory}"
-                check(page, url, line, plc)
+                base_url = f"http://127.0.0.1:{httpd.server_port}"
+                check_example(page, base_url)
+                factory, line, plc = seed(directory)
+                check(page, f'{base_url}/#/studio?board=1&factory={factory}', line, plc)
                 browser.close()
             finally:
                 httpd.shutdown()

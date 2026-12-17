@@ -46,7 +46,7 @@ function bundleBoardConnections(edges, cardOf) {
 window.ProcessBoardGraph = function (host, options) {
   const {h} = PC;
   const {assets, flows, links, drafts, state, mode, matches, path, select, edgeSelect, collapse} = options;
-  const width = 216, height = 72, stepX = 246, margin = 40;
+  const width = 216, height = 72, stepX = mode === 'flow' ? 280 : 246, margin = 40;
   const isSmall = a => /(?:CPU|I\/O|센서|sensor|모듈|module|^전원$)/i.test(a.kind);
   const inParentCard = (asset,parent) => isCompactComponent(asset,parent,state.separateSensors);
   const byId = new Map(assets.map(a => [a.id, a]));
@@ -252,18 +252,26 @@ window.ProcessBoardGraph = function (host, options) {
   for(const group of groups){
     for(const a of group.items)cardGroups.set(a.id,group.root?.id || group.title);
   }
-  let row = margin + 30;
-  for (const group of groups) {
-    if (group.root) initializePosition(group.root.id,{x:margin,y:row});
-    const items = mode==='flow' ? [...group.items].sort((a,b)=>(layers.get(a.id)||0)-(layers.get(b.id)||0)) : group.items;
-    let rowHeight=height;
+  const layerOf = id => layers.get(id) ?? (next.has(id) ? 0 : assets.length);
+  const firstLayer = group => Math.min(assets.length, ...group.items.map(item=>layerOf(item.id)));
+  if(mode==='flow')groups.sort((a,b)=>firstLayer(a)-firstLayer(b));
+  const fullFlow = mode==='flow' && !state.root;
+  const groupsPerRow = fullFlow && groups.length>=3 && innerWidth>=1000 ? 2 : 1;
+  let groupX=margin, groupY=margin+30, nextRow=groupY;
+  for (const [index,group] of groups.entries()) {
+    if (group.root) initializePosition(group.root.id,{x:groupX,y:groupY});
+    const columns = fullFlow && group.items.length>=7 ? 4 : 3;
+    const items = mode==='flow' ? [...group.items].sort((a,b)=>layerOf(a.id)-layerOf(b.id)) : group.items;
+    let row=groupY, rowHeight=height;
     for (const [i,a] of items.entries()) {
-      initializePosition(a.id,{x:margin+(i%3)*stepX,y:row});
+      initializePosition(a.id,{x:groupX+(i%columns)*stepX,y:row});
       rowHeight=Math.max(rowHeight,estimatedHeight(a));
-      if (i%3===2) {row+=rowHeight+34;rowHeight=height;}
+      if (i%columns===columns-1) {row+=rowHeight+34;rowHeight=height;}
     }
-    if (!items.length || items.length%3) row+=rowHeight+34;
-    row+=64;
+    if (!items.length || items.length%columns) row+=rowHeight+34;
+    nextRow=Math.max(nextRow,row+64);
+    if(index%groupsPerRow===groupsPerRow-1){groupX=margin;groupY=nextRow;}
+    else groupX+=Math.max(0,Math.min(columns,items.length)-1)*stepX+width+64;
   }
   function initializePosition(id,base) {
     defaults.set(id,base);
@@ -600,7 +608,8 @@ window.ProcessBoardGraph = function (host, options) {
       hit.setAttribute('d',path);
       arrow.setAttribute('d',edge.kind==='flow'&&points.length?arrowPath(points):'');
       label.hidden=!points.length;
-      const spot=points.length&&labelPosition(points,label,[...obstacles,...occupiedLabels]);
+      const branch=edge.flow?.condition && next.get(edge.from)?.length>1;
+      const spot=points.length&&labelPosition(points,label,[...obstacles,...occupiedLabels],branch);
       label.hidden=!spot;
       if(spot){
         position(label,spot);
@@ -675,16 +684,19 @@ window.ProcessBoardGraph = function (host, options) {
     const backX=x-9*dx, backY=y-9*dy;
     return 'M'+(backX+5*dy)+' '+(backY-5*dx)+'L'+x+' '+y+'L'+(backX-5*dy)+' '+(backY+5*dx);
   }
-  function labelPosition(points,label,obstacles){
+  function labelPosition(points,label,obstacles,branch){
     const w=label.offsetWidth,h=label.offsetHeight;
     const segments=points.slice(1).map((point,i)=>[points[i],point]);
     const length=([[x,y],[u,v]])=>Math.abs(x-u)+Math.abs(y-v);
     segments.sort((a,b)=>length(b)-length(a));
-    for(const [[x,y],[u,v]] of segments){
-      for(const ratio of [.5,.33,.67]){
-        const point={x:x+(u-x)*ratio,y:y+(v-y)*ratio};
-        const rect={x:point.x-w/2,y:point.y-h/2,w,h};
-        if(obstacles.every(r=>!intersects(rect,r,4)))return point;
+    for(const offset of branch?[0,-1,1]:[0]){
+      for(const [[x,y],[u,v]] of segments){
+        for(const ratio of [.5,.33,.67]){
+          const point={x:x+(u-x)*ratio+(x===u?offset*(w/2+5):0),
+            y:y+(v-y)*ratio+(y===v?offset*(h/2+5):0)};
+          const rect={x:point.x-w/2,y:point.y-h/2,w,h};
+          if(obstacles.every(r=>!intersects(rect,r,4)))return point;
+        }
       }
     }
     return null;

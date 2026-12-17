@@ -7,6 +7,7 @@ import zipfile
 
 import asset_workspace as workspace
 import aas_service as aas
+from tools.build_process_board_example import OUTPUT, example_environment
 
 
 class AssetWorkspaceTests(unittest.TestCase):
@@ -18,6 +19,51 @@ class AssetWorkspaceTests(unittest.TestCase):
     def change(self, op, **args):
         self.state = workspace.request(self.temp.name, 'POST', dict(op=op, revision=self.state['revision'], **args))
         return self.state['focus']
+
+    def test_example_factory_loads_once_and_preserves_edits(self):
+        original = workspace.request(self.temp.name, 'POST', dict(
+            op='create-factory', company='가상 제조', name='예시 공장', revision=0), directory=True)
+        loaded = workspace.request(self.temp.name, 'POST', dict(op='load-example'), directory=True)
+        factory = loaded['focus']
+        self.assertNotEqual(factory, original['focus'])
+        state = workspace.request(self.temp.name, 'GET', {}, factory_id=factory)
+        self.assertEqual({a['name'] for a in state['assets'] if not a['parent']},
+                         {'프레스 라인', '조립 라인', '검사/포장 라인'})
+        by_name = {a['name']: a for a in state['assets']}
+        cpu = by_name['프레스 CPU']
+        self.assertEqual((cpu['parent'], cpu['slot']), (by_name['프레스 제어반']['id'], '01'))
+        self.assertEqual(len(state['links']), 7)
+        self.assertEqual(len(state['flows']), 13)
+        vision_id = by_name['비전 검사기']['id']
+        self.assertEqual({(f['condition'], f['to']) for f in state['flows'] if f['from'] == vision_id},
+                         {('합격', by_name['자동 포장기']['id']), ('불합격', by_name['재작업대']['id'])})
+        changed = workspace.request(self.temp.name, 'POST', dict(
+            op='edit', id=vision_id, name='검사기 수정', kind='검사기', revision=state['revision']), factory_id=factory)
+        repeated = workspace.request(self.temp.name, 'POST', dict(op='load-example'), directory=True)
+        self.assertEqual((repeated['focus'], repeated['revision']), (factory, changed['revision']))
+        self.assertEqual(len(repeated['factories']), 2)
+        state = workspace.request(self.temp.name, 'GET', {}, factory_id=factory)
+        self.assertEqual(workspace.asset(state, vision_id)['name'], '검사기 수정')
+        self.assertEqual(workspace.request(self.temp.name, 'GET', {}, factory_id=original['focus'])['assets'], [])
+
+    def test_bundled_aasx_imports_alongside_the_example_factory(self):
+        with zipfile.ZipFile(OUTPUT) as archive:
+            self.assertEqual(json.loads(archive.read('aasx/data.json')), example_environment())
+        raw = dict(filename=OUTPUT.name, content=base64.b64encode(OUTPUT.read_bytes()).decode('ascii'))
+        report = workspace.preview(raw, include_project=True)
+        self.assertEqual(report['warnings'], [])
+        self.assertEqual(len(report['shells']), 28)
+        self.assertFalse(any(row.get('project') for row in report['shells']))
+        loaded = workspace.request(self.temp.name, 'POST', dict(op='load-example'), directory=True)
+        factory = workspace.request(self.temp.name, 'POST', dict(op='create-factory',
+            company='가상 제조', name='교환 확인', revision=loaded['revision']), directory=True)
+        state = workspace.request(self.temp.name, 'POST', dict(raw, op='import', revision=factory['revision'],
+            selected=[row['id'] for row in report['shells']]), factory_id=factory['focus'])
+        self.assertEqual(len(state['assets']), 28)
+        self.assertEqual(len(state['links']), 7)
+        self.assertEqual(state['flows'], [])
+        by_name = {a['name']: a for a in state['assets']}
+        self.assertEqual(by_name['비전 센서']['parent'], by_name['비전 검사기']['id'])
 
     def test_component_confirmation_is_bound_to_the_current_parent(self):
         original = self.change('create', name='설비 A', kind='PLC')

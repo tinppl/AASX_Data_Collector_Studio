@@ -119,6 +119,20 @@
           if (!active) return;
           const search = h('input', { type: 'search', 'aria-label': '기업·공장 검색', placeholder: '기업 또는 공장 이름', oninput: render });
           const list = h('ul', { class: 'factory-list' });
+          const exampleStatus = h('p', { role: 'alert', hidden: true });
+          const example = btn('예시 공장 불러오기', { onclick: async () => {
+            example.disabled = true;
+            exampleStatus.hidden = true;
+            try {
+              const result = await api('POST', '/api/assets/factories', { op: 'load-example' });
+              if (active) location.hash = PC.factoryPath('#/studio?board=1&all=1&view=flow', result.focus);
+            } catch (error) {
+              if (!active) return;
+              exampleStatus.textContent = error.message;
+              exampleStatus.hidden = false;
+              example.disabled = false;
+            }
+          } });
           function render() {
             const rows = directory.factories.filter(item => (item.company + ' ' + item.name).toLowerCase().includes(search.value.trim().toLowerCase()));
             list.replaceChildren(...rows.map(item => h('li', null,
@@ -127,8 +141,10 @@
           }
           body.replaceChildren(h('header', { class: 'factory-head' }, h('div', null, h('h1', null, '어느 공장에서 작업할까요?'),
             h('p', { class: 'studio-hint' }, '공장을 열어 설비와 수집할 값을 관리하세요.')),
-          btn('공장 등록', { kind: 'primary', onclick: () => create(directory) })),
-          directory.factories.length ? search : h('p', null, '첫 공장을 등록해 작업을 시작하세요.'), list,
+          h('div', { class: 'factory-actions' }, example, btn('공장 등록', { kind: 'primary', onclick: () => create(directory) }))),
+          directory.factories.length ? search : null, list, exampleStatus,
+          h('p', { class: 'studio-hint' }, '프레스·조립·검사/포장 라인이 있는 가상 공정판을 체험하거나 ',
+            h('a', { href: '/examples/process-board-factory.aasx', download: 'process-board-factory.aasx' }, '예시 AASX를 다운로드'), '할 수 있습니다.'),
           h('div', { class: 'factory-actions' }, PC.factoryLink('공장 미지정 자산 ' + directory.unassigned + '개', '#/studio'),
             PC.factoryLink('공장 미지정 프로젝트', '#/processes')));
           render();
